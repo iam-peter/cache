@@ -328,4 +328,120 @@ QString link(const QString &text, const QString &url)
     return QStringLiteral("[%1](%2)").arg(shown.isEmpty() ? url : shown, target);
 }
 
+namespace {
+
+// One line's inline Markdown as Jira's: outside `code`, which is {{code}}
+QString jiraInline(const QString &text)
+{
+    static const QRegularExpression image(QStringLiteral(R"(!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\))"));
+    static const QRegularExpression link(QStringLiteral(R"(\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\))"));
+    static const QRegularExpression strong(QStringLiteral(R"((\*\*|__)(?=\S)(.+?)(?<=\S)\1)"));
+    static const QRegularExpression em(QStringLiteral(R"((?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*]))"));
+    static const QRegularExpression strike(QStringLiteral(R"(~~(?=\S)(.+?)(?<=\S)~~)"));
+    const QStringList parts = text.split(QLatin1Char('`'));
+    QString out;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        QString part = parts.at(i);
+        if (i % 2 == 1 && i + 1 < parts.size()) {
+            out += QStringLiteral("{{") + part + QStringLiteral("}}");
+            continue;
+        }
+        if (i % 2 == 1)
+            out += QLatin1Char('`'); // an unclosed one, as it was
+        // Pictures on the web show; those in the project can't go along
+        QString done;
+        qsizetype from = 0;
+        auto it = image.globalMatch(part);
+        while (it.hasNext()) {
+            const auto m = it.next();
+            done += part.mid(from, m.capturedStart() - from);
+            const QString src = m.captured(2);
+            done += src.startsWith(QLatin1String("http")) ? QStringLiteral("!%1!").arg(src)
+                                                          : QStringLiteral("(%1)").arg(m.captured(1).isEmpty()
+                                                                                           ? src.section(QLatin1Char('/'), -1)
+                                                                                           : m.captured(1));
+            from = m.capturedEnd();
+        }
+        part = done + part.mid(from);
+        part.replace(link, QStringLiteral("[\\1|\\2]"));
+        // Bold as a mark first, so its stars aren't taken for italics
+        part.replace(strong, QStringLiteral("\x01\\2\x01"));
+        part.replace(em, QStringLiteral("_\\1_"));
+        part.replace(QLatin1Char('\x01'), QLatin1Char('*'));
+        part.replace(strike, QStringLiteral("-\\1-"));
+        out += part;
+    }
+    return out;
+}
+
+} // namespace
+
+QString toJiraWiki(const QString &markdown)
+{
+    static const QRegularExpression heading(QStringLiteral(R"(^(#{1,6})\s+(.*?)\s*#*\s*$)"));
+    static const QRegularExpression bullet(QStringLiteral(R"(^(\s*)[-*+]\s+(?:\[([ xX])\]\s+)?(.*)$)"));
+    static const QRegularExpression numbered(QStringLiteral(R"(^(\s*)\d+[.)]\s+(.*)$)"));
+    static const QRegularExpression quote(QStringLiteral(R"(^>\s?(.*)$)"));
+    static const QRegularExpression rule(QStringLiteral(R"(^\s*([-*_])(\s*\1){2,}\s*$)"));
+    static const QRegularExpression separator(QStringLiteral(R"(^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$)"));
+    const QStringList lines = unlinkify(markdown).split(QLatin1Char('\n'));
+    QStringList out;
+    bool inFence = false;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString &line = lines.at(i);
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(QLatin1String("```"))) {
+            const QString language = trimmed.mid(3).trimmed();
+            out << (inFence || language.isEmpty() ? QStringLiteral("{code}") : QStringLiteral("{code:%1}").arg(language));
+            inFence = !inFence;
+            continue;
+        }
+        if (inFence) {
+            out << line;
+            continue;
+        }
+        // Tables: the header's cells as ||these||, the line under it gone
+        if (trimmed.startsWith(QLatin1Char('|'))) {
+            if (separator.match(trimmed).hasMatch())
+                continue;
+            QStringList cells = trimmed.mid(1).split(QLatin1Char('|'));
+            if (!cells.isEmpty() && cells.last().trimmed().isEmpty())
+                cells.removeLast();
+            const bool header = i + 1 < lines.size() && separator.match(lines.at(i + 1).trimmed()).hasMatch();
+            const QString bar = header ? QStringLiteral("||") : QStringLiteral("|");
+            QString row = bar;
+            for (const QString &cell : std::as_const(cells))
+                row += jiraInline(cell.trimmed()) + bar;
+            out << row;
+            continue;
+        }
+        if (rule.match(line).hasMatch()) {
+            out << QStringLiteral("----");
+            continue;
+        }
+        if (const auto m = heading.match(line); m.hasMatch()) {
+            out << QStringLiteral("h%1. %2").arg(m.captured(1).size()).arg(jiraInline(m.captured(2)));
+            continue;
+        }
+        if (const auto m = bullet.match(line); m.hasMatch()) {
+            const int depth = int(m.captured(1).size()) / 2 + 1;
+            const QString box = m.captured(2).isEmpty() ? QString()
+                              : m.captured(2) == QLatin1String(" ") ? QStringLiteral("☐ ") : QStringLiteral("☑ ");
+            out << QString(depth, QLatin1Char('*')) + QLatin1Char(' ') + box + jiraInline(m.captured(3));
+            continue;
+        }
+        if (const auto m = numbered.match(line); m.hasMatch()) {
+            const int depth = int(m.captured(1).size()) / 2 + 1;
+            out << QString(depth, QLatin1Char('#')) + QLatin1Char(' ') + jiraInline(m.captured(2));
+            continue;
+        }
+        if (const auto m = quote.match(line); m.hasMatch()) {
+            out << QStringLiteral("bq. ") + jiraInline(m.captured(1));
+            continue;
+        }
+        out << jiraInline(line);
+    }
+    return out.join(QLatin1Char('\n')).trimmed();
+}
+
 } // namespace Markdown

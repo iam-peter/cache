@@ -781,6 +781,12 @@ void Links::request(const QString &site, const Account &account, const QByteArra
 void Links::requestBytes(const QString &site, const Account &account, const QByteArray &token, const QString &path,
                          const BytesReply &reply)
 {
+    send(site, account, token, "GET", path, {}, reply);
+}
+
+void Links::send(const QString &site, const Account &account, const QByteArray &token, const QByteArray &method,
+                 const QString &path, const QByteArray &json, const BytesReply &reply)
+{
     QNetworkRequest request(QUrl(QStringLiteral("%1://%2%3")
                                      .arg(loopback(site) ? QStringLiteral("http") : QStringLiteral("https"), site, path)));
     request.setRawHeader("Accept", "application/json");
@@ -790,7 +796,14 @@ void Links::requestBytes(const QString &site, const Account &account, const QByt
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Cache"));
     request.setTransferTimeout(15000);
-    QNetworkReply *r = network()->get(request);
+    QNetworkReply *r = nullptr;
+    if (method == "GET") {
+        r = network()->get(request);
+    } else {
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        request.setRawHeader("X-Atlassian-Token", "no-check");
+        r = network()->sendCustomRequest(request, method, json);
+    }
     QObject::connect(r, &QNetworkReply::finished, r, [r, reply] {
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -805,6 +818,14 @@ void Links::requestBytes(const QString &site, const Account &account, const QByt
             error = json.value(QLatin1String("message")).toString();
         else if (json.value(QLatin1String("error")).isString())
             error = json.value(QLatin1String("error")).toString();
+        // Jira's complaints about fields: "summary: You must specify a summary"
+        const QJsonObject fields = json.value(QLatin1String("errors")).toObject();
+        if (messages.isEmpty() && !fields.isEmpty()) {
+            QStringList each;
+            for (auto it = fields.begin(); it != fields.end(); ++it)
+                each << QStringLiteral("%1: %2").arg(it.key(), it.value().toString());
+            error = each.join(QStringLiteral("; "));
+        }
         reply(status, body, error);
     });
 }
@@ -870,6 +891,97 @@ void Links::discover(const QString &host)
                         });
                 });
         });
+}
+
+bool Links::canChange(const QString &url) const
+{
+    LinkResolver *jira = resolver(QStringLiteral("jira"));
+    return jira && jira->handles(QUrl(url));
+}
+
+namespace {
+
+JiraResolver *jiraOf(const Links *links)
+{
+    return static_cast<JiraResolver *>(links->resolver(QStringLiteral("jira")));
+}
+
+} // namespace
+
+// Answers `what` for `url`; what changed is read again, and the issues
+// assigned to the user with it
+std::function<void(bool, const QString &, const QVariant &)> Links::answer(const QString &what, const QString &url, bool changes)
+{
+    QPointer<Links> self(this);
+    return [self, what, url, changes](bool ok, const QString &message, const QVariant &value) {
+        if (!self)
+            return;
+        if (ok && changes) {
+            self->reload(url);
+            self->refreshReviews();
+        }
+        emit self->issueDone(what, url, ok, message, value);
+    };
+}
+
+void Links::issueTransitions(const QString &url)
+{
+    jiraOf(this)->transitions(url, answer(QStringLiteral("transitions"), url, false));
+}
+
+void Links::moveIssue(const QString &url, const QString &id)
+{
+    jiraOf(this)->transition(url, id, answer(QStringLiteral("move"), url, true));
+}
+
+void Links::assignIssueToMe(const QString &url)
+{
+    jiraOf(this)->assignToMe(url, answer(QStringLiteral("assign"), url, true));
+}
+
+void Links::commentOnIssue(const QString &url, const QString &markdown)
+{
+    jiraOf(this)->comment(url, markdown, answer(QStringLiteral("comment"), url, true));
+}
+
+void Links::issueTypes(const QString &site, const QString &project)
+{
+    jiraOf(this)->issueTypes(site, project, answer(QStringLiteral("types"), site + QLatin1Char(' ') + project, false));
+}
+
+void Links::createIssue(const QString &site, const QString &project, const QString &typeId, const QString &summary,
+                        const QString &markdown)
+{
+    QPointer<Links> self(this);
+    jiraOf(this)->create(site, project, typeId, summary, markdown,
+                         [self](bool ok, const QString &message, const QVariant &value) {
+        if (!self)
+            return;
+        if (ok)
+            self->refreshReviews();
+        emit self->issueDone(QStringLiteral("create"), value.toString(), ok, message, value);
+    });
+}
+
+QStringList Links::issueSites()
+{
+    load(); // the sites links were read from
+    return atlassianSites();
+}
+
+QStringList Links::projectsOf(const QStringList &urls) const
+{
+    QHash<QString, int> count;
+    for (const QString &url : urls) {
+        const QString key = Markdown::issueKey(url);
+        if (!key.isEmpty())
+            ++count[key.section(QLatin1Char('-'), 0, 0)];
+    }
+    QStringList projects = count.keys();
+    std::sort(projects.begin(), projects.end(), [&](const QString &a, const QString &b) {
+        return count.value(a) != count.value(b) ? count.value(a) > count.value(b) : a < b;
+    });
+    return projects;
 }
 
 QString Links::ownerOf(const QString &query)

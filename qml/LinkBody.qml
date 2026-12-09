@@ -328,11 +328,29 @@ Item {
                 badges: body.info.badges || []
             }
             Rectangle {
+                id: statusChip
                 visible: (body.info.status || "") !== "" && body.shows(":status")
                 implicitWidth: statusLabel.implicitWidth + 2 * Styles.Primitives.spacing.sp075
                 implicitHeight: statusLabel.implicitHeight + 4
                 radius: Theme.radius
-                color: Qt.alpha(body.tone, 0.16)
+                color: Qt.alpha(body.tone, chipHover.hovered && changeable ? 0.28 : 0.16)
+                // An issue with an account: a click moves it on, assigns it
+                // or comments on it
+                readonly property bool changeable: body.info.source === "jira" && Links.canChange(body.url)
+                HoverHandler {
+                    id: chipHover
+                    enabled: statusChip.changeable
+                    cursorShape: Qt.PointingHandCursor
+                }
+                TapHandler {
+                    enabled: statusChip.changeable
+                    onTapped: body.card.canvas.openIssueMenu(body.card.itemId)
+                }
+                CanvasTip {
+                    shown: chipHover.hovered && statusChip.changeable
+                    delay: 500
+                    text: qsTr("Change the status, assign or comment")
+                }
                 Label {
                     id: statusLabel
                     anchors.centerIn: parent

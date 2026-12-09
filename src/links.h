@@ -296,6 +296,28 @@ public:
     // The changes issue `url` led to, from every service that can tell:
     // answered with relatedFound()
     Q_INVOKABLE void related(const QString &url);
+    // Changing Jira issues, each answered once with issueDone(what, url,
+    // ok, message, value); what changed is read again:
+    //   "transitions"  where `url` can move: value [{id, name, to, tone}]
+    //   "move"         moved along transition `id`
+    //   "assign"       assigned to the user
+    //   "comment"      commented on, from Markdown
+    //   "types"        the kinds of issue `project` on `site` takes:
+    //                  value [{id, name}] (url is "site project")
+    //   "create"       a new issue: message its key, value its address
+    // Whether `url` is an issue there is an account to change it with
+    Q_INVOKABLE bool canChange(const QString &url) const;
+    Q_INVOKABLE void issueTransitions(const QString &url);
+    Q_INVOKABLE void moveIssue(const QString &url, const QString &id);
+    Q_INVOKABLE void assignIssueToMe(const QString &url);
+    Q_INVOKABLE void commentOnIssue(const QString &url, const QString &markdown);
+    Q_INVOKABLE void issueTypes(const QString &site, const QString &project);
+    Q_INVOKABLE void createIssue(const QString &site, const QString &project, const QString &typeId,
+                                 const QString &summary, const QString &markdown);
+    // The Jira sites issues can be created on, and the project keys of the
+    // issues `urls` name, most named first: to offer
+    Q_INVOKABLE QStringList issueSites();
+    Q_INVOKABLE QStringList projectsOf(const QStringList &urls) const;
     // The Atlassian sites to search: those with an account of their own,
     // and for an every-site account the sites links have been read from
     QStringList atlassianSites() const;
@@ -312,6 +334,10 @@ public:
     using BytesReply = std::function<void(int status, const QByteArray &body, const QString &error)>;
     void requestBytes(const QString &site, const Account &account, const QByteArray &token, const QString &path,
                       const BytesReply &reply);
+    // `method` (POST, PUT…) to `path` of `site` with `json` as its body,
+    // likewise; the answer as it came (often none: 204)
+    void send(const QString &site, const Account &account, const QByteArray &token, const QByteArray &method,
+              const QString &path, const QByteArray &json, const BytesReply &reply);
     // Code as HTML for a card: escaped, coloured as notes colour it
     Q_INVOKABLE QString highlight(const QString &code, const QString &language, const QVariantMap &colors) const;
 
@@ -339,10 +365,13 @@ signals:
     void found(const QString &query, const QString &source, const QVariantList &results);
     void reviewsChanged();
     void assignedChanged();
+    void issueDone(const QString &what, const QString &url, bool ok, const QString &message, const QVariant &value);
     // The changes an issue led to: rows as search() gives them
     void relatedFound(const QString &url, const QString &key, const QVariantList &results);
 
 private:
+    std::function<void(bool, const QString &, const QVariant &)> answer(const QString &what, const QString &url,
+                                                                        bool changes);
     struct Entry
     {
         std::optional<LinkInfo> info;

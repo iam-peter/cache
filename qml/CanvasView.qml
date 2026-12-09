@@ -718,6 +718,108 @@ Item {
         cardMenu.row = row
         cardMenu.popup()
     }
+
+    // --- Changing Jira issues ----------------------------------------------
+    // What can be done to the issue of link card `cardId`, as a menu: where
+    // it can move (asked of Jira as it opens), assigning it, commenting
+    function openIssueMenu(cardId) {
+        const card = Board.getById(cardId)
+        if (!card.id || !Links.canChange(card.text))
+            return
+        issueMenu.url = card.text
+        issueMenu.moves = []
+        issueMenu.asking = true
+        issueMenu.error = ""
+        Links.issueTransitions(card.text)
+        issueMenu.popup()
+    }
+    function commentOn(url) { commentDialog.show(url) }
+    function newIssueFrom(noteId) { newIssueDialog.show(noteId) }
+    // The card of a new issue (`url`) beside note `noteId`, connected to it,
+    // as one step to undo
+    function addIssueBeside(noteId, url) {
+        const note = Board.getById(noteId)
+        if (!note.id) {
+            addLinkCard(url)
+            return
+        }
+        const at = Board.freeSpot(note.x + note.w + 96, note.y, 320, 200, "down", 24)
+        const row = Board.addItem("link", Math.round(at.x), Math.round(at.y), 320, 200, "", url)
+        if (row < 0)
+            return
+        const id = Board.get(row).id
+        Board.addLink(noteId, id, "right", "left")
+        Board.mergeUndo()
+        setSelection([id])
+    }
+    Menu {
+        id: issueMenu
+        property string url
+        property var moves: []
+        property bool asking: false
+        property string error
+        readonly property string key: Links.issueKey(url)
+        MenuItem {
+            text: issueMenu.asking ? qsTr("Asking Jira where %1 can go…").arg(issueMenu.key)
+                : issueMenu.error !== "" ? qsTr("Couldn't ask Jira: %1").arg(issueMenu.error)
+                : issueMenu.moves.length === 0 ? qsTr("%1 can't move from here").arg(issueMenu.key)
+                : qsTr("Move %1 to").arg(issueMenu.key)
+            enabled: false
+        }
+        Instantiator {
+            model: issueMenu.moves
+            delegate: MenuItem {
+                required property var modelData
+                // The move's name when it says more than where it goes
+                text: modelData.name !== "" && modelData.name.toLowerCase() !== modelData.to.toLowerCase()
+                      ? qsTr("%1 (%2)").arg(modelData.to, modelData.name) : modelData.to
+                onTriggered: {
+                    toast.show(qsTr("Moving %1 to %2…").arg(issueMenu.key, modelData.to))
+                    issueMenu.movingTo = modelData.to
+                    Links.moveIssue(issueMenu.url, modelData.id)
+                }
+            }
+            onObjectAdded: (index, object) => issueMenu.insertItem(index + 1, object)
+            onObjectRemoved: (index, object) => issueMenu.removeItem(object)
+        }
+        property string movingTo
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Assign to me")
+            onTriggered: {
+                toast.show(qsTr("Assigning %1 to you…").arg(issueMenu.key))
+                Links.assignIssueToMe(issueMenu.url)
+            }
+        }
+        MenuItem {
+            text: qsTr("Comment…")
+            onTriggered: view.commentOn(issueMenu.url)
+        }
+        MenuItem {
+            text: qsTr("Open in the browser")
+            onTriggered: Qt.openUrlExternally(issueMenu.url)
+        }
+    }
+    CommentDialog { id: commentDialog; canvas: view }
+    NewIssueDialog { id: newIssueDialog; canvas: view }
+    Connections {
+        target: Links
+        function onIssueDone(what, url, ok, message, value) {
+            const key = Links.issueKey(url)
+            if (what === "transitions" && url === issueMenu.url) {
+                issueMenu.asking = false
+                issueMenu.moves = ok ? value : []
+                issueMenu.error = ok ? "" : message
+            } else if (what === "move") {
+                toast.show(ok ? qsTr("Moved %1 to %2").arg(key, issueMenu.movingTo)
+                              : qsTr("Jira didn't move %1: %2. It may want more filled in: open it in the browser.")
+                                    .arg(key, message), ok ? 3 : 8)
+            } else if (what === "assign") {
+                toast.show(ok ? qsTr("Assigned %1 to you").arg(key)
+                              : qsTr("Jira didn't assign %1: %2").arg(key, message), ok ? 3 : 8)
+            }
+        }
+    }
     function showMessage(text) { toast.show(text) }
     function saveTemplate() { templateDialog.saveSelection() }
     function playVideo(url) {
@@ -2489,6 +2591,24 @@ Item {
             height: visible ? implicitHeight : 0
             text: qsTr("Copy the selection's links")
             onTriggered: view.copyLinks()
+        }
+        MenuItem {
+            visible: cardMenu.item.type === "link" && Links.canChange(cardMenu.item.text || "")
+            height: visible ? implicitHeight : 0
+            text: qsTr("Change status or assign…")
+            onTriggered: view.openIssueMenu(cardMenu.item.id)
+        }
+        MenuItem {
+            visible: cardMenu.item.type === "link" && Links.canChange(cardMenu.item.text || "")
+            height: visible ? implicitHeight : 0
+            text: qsTr("Comment on the issue…")
+            onTriggered: view.commentOn(cardMenu.item.text)
+        }
+        MenuItem {
+            visible: cardMenu.item.type === "note" && Links.accounts.list.some(a => a.provider === "jira")
+            height: visible ? implicitHeight : 0
+            text: qsTr("Create a Jira issue from it…")
+            onTriggered: view.newIssueFrom(cardMenu.item.id)
         }
         MenuItem {
             visible: cardMenu.item.type === "link"

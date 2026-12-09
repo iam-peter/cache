@@ -9,6 +9,40 @@ class TestMarkdown : public QObject
     Q_OBJECT
 
 private slots:
+    void jiraWikiMarkup()
+    {
+        const QString md = QStringLiteral(
+            "# Crash on resize\n"
+            "Steps with **bold**, *italic*, ~~gone~~ and `code *here*`, see [the log](https://example.org/log).\n"
+            "- one\n"
+            "  - [x] done\n"
+            "1. first\n"
+            "> quoted\n"
+            "---\n"
+            "| A | B |\n"
+            "|---|---|\n"
+            "| 1 | 2 |\n"
+            "![shot](assets/shot.png) ![web](https://example.org/a.png)\n"
+            "See [[Other note]].\n"
+            "```cpp\n"
+            "int *p = **q;\n"
+            "```");
+        QCOMPARE(Markdown::toJiraWiki(md), QStringLiteral(
+            "h1. Crash on resize\n"
+            "Steps with *bold*, _italic_, -gone- and {{code *here*}}, see [the log|https://example.org/log].\n"
+            "* one\n"
+            "** \u2611 done\n"
+            "# first\n"
+            "bq. quoted\n"
+            "----\n"
+            "||A||B||\n"
+            "|1|2|\n"
+            "(shot) !https://example.org/a.png!\n"
+            "See Other note.\n"
+            "{code:cpp}\n"
+            "int *p = **q;\n"
+            "{code}"));
+    }
     void tasks()
     {
         const QString md = QStringLiteral("# List\n- [ ] one\n  - [x] two\n1. [ ] three\n```\n- [ ] in code\n```\n* [X] four");

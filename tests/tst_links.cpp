@@ -26,7 +26,17 @@ public:
         connect(this, &QTcpServer::newConnection, this, [this, authorization, redirectTo] {
             while (QTcpSocket *socket = nextPendingConnection()) {
                 connect(socket, &QTcpSocket::readyRead, socket, [this, socket, authorization, redirectTo] {
-                    const QByteArray request = socket->readAll();
+                    // A whole request, its body too
+                    const QByteArray so_far = socket->property("got").toByteArray() + socket->readAll();
+                    const qsizetype end = so_far.indexOf("\r\n\r\n");
+                    const QByteArray head = end < 0 ? so_far : so_far.left(end).toLower();
+                    const qsizetype at = head.indexOf("content-length: ");
+                    const int length = at < 0 ? 0 : head.mid(at + 16, head.indexOf("\r\n", at) - at - 16).toInt();
+                    if (end < 0 || so_far.size() < end + 4 + length) {
+                        socket->setProperty("got", so_far);
+                        return;
+                    }
+                    const QByteArray request = so_far;
                     requests << request;
                     QByteArray status = "200 OK", body, extra;
                     if (noJira && request.startsWith("GET /rest/api/2/")
@@ -44,7 +54,33 @@ public:
                         status = "401 Unauthorized";
                         body = R"({"errorMessages":["You are not authenticated."]})";
                     } else if (request.startsWith("GET /rest/api/2/myself ")) {
-                        body = R"({"displayName":"Ada Lovelace"})";
+                        body = R"({"displayName":"Ada Lovelace","accountId":"acc-1"})";
+                    } else if (request.startsWith("GET /rest/api/2/issue/IDS5-7/transitions ")) {
+                        body = R"({"transitions":[{"id":"21","name":"Start","to":{"name":"In Progress",
+                            "statusCategory":{"key":"indeterminate"}}},{"id":"31","name":"Done","to":{"name":"Done",
+                            "statusCategory":{"key":"done"}}}]})";
+                    } else if (request.startsWith("POST /rest/api/2/issue/IDS5-7/transitions ")) {
+                        if (request.contains(R"("id":"31")")) {
+                            status = "400 Bad Request";
+                            body = R"({"errorMessages":[],"errors":{"resolution":"Resolution is required."}})";
+                        } else {
+                            status = "204 No Content";
+                        }
+                    } else if (request.startsWith("PUT /rest/api/2/issue/IDS5-7/assignee ")) {
+                        status = "204 No Content";
+                    } else if (request.startsWith("POST /rest/api/2/issue/IDS5-7/comment ")) {
+                        status = "201 Created";
+                        body = R"({"id":"100"})";
+                    } else if (request.startsWith("GET /rest/api/2/issue/createmeta/IDS5/issuetypes ")) {
+                        body = R"({"values":[{"id":"1","name":"Bug"},{"id":"5","name":"Sub-task","subtask":true}]})";
+                    } else if (request.startsWith("POST /rest/api/2/issue ")) {
+                        if (request.contains(R"("summary":"")")) {
+                            status = "400 Bad Request";
+                            body = R"({"errorMessages":[],"errors":{"summary":"You must specify a summary of the issue."}})";
+                        } else {
+                            status = "201 Created";
+                            body = R"({"id":"10008","key":"IDS5-8"})";
+                        }
                     } else if (request.startsWith("GET /wiki/rest/api/user/current ")) {
                         body = R"({"publicName":"Ada L."})";
                     } else if (request.startsWith("GET /wiki/rest/api/content/1174503652?")
@@ -576,6 +612,84 @@ private slots:
         links.info(server.issue("IDS5-7"));
         QTest::qWait(50);
         QCOMPARE(server.requests.size(), 1);
+    }
+
+    void changingIssues()
+    {
+        FakeJira server("Bearer pat");
+        Links links{Links::Detached{}};
+        links.accounts()->remember({QStringLiteral("jira"), server.host(), {}}, "pat");
+        const QString issue = server.issue("IDS5-7");
+        QVERIFY(links.canChange(issue));
+        QVERIFY(!links.canChange(QStringLiteral("https://example.org/browse/IDS5-7")));
+        QList<QVariantList> done;
+        connect(&links, &Links::issueDone, this,
+                [&](const QString &what, const QString &url, bool ok, const QString &message, const QVariant &value) {
+            done << QVariantList{what, url, ok, message, value};
+        });
+        const auto last = [&](int field) { return done.last().at(field); };
+        // The body of the last request that began so (others follow: the
+        // issue and the user's issues are read again)
+        const auto sent = [&](const QByteArray &start) {
+            for (auto it = server.requests.crbegin(); it != server.requests.crend(); ++it) {
+                if (it->startsWith(start))
+                    return it->mid(it->indexOf("\r\n\r\n") + 4);
+            }
+            return QByteArray("(none)");
+        };
+
+        // Where it can go
+        links.issueTransitions(issue);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(last(0).toString(), QStringLiteral("transitions"));
+        const QVariantList moves = last(4).toList();
+        QCOMPARE(moves.size(), 2);
+        QCOMPARE(moves.first().toMap().value("to").toString(), QStringLiteral("In Progress"));
+        QCOMPARE(moves.first().toMap().value("tone").toString(), QStringLiteral("progress"));
+        // Moved, and read again
+        links.moveIssue(issue, QStringLiteral("21"));
+        QTRY_COMPARE(done.size(), 2);
+        QVERIFY(last(2).toBool());
+        QCOMPARE(sent("POST /rest/api/2/issue/IDS5-7/transitions"), QByteArray(R"({"transition":{"id":"21"}})"));
+        // A move that asks for more: why not
+        links.moveIssue(issue, QStringLiteral("31"));
+        QTRY_COMPARE(done.size(), 3);
+        QVERIFY(!last(2).toBool());
+        QCOMPARE(last(3).toString(), QStringLiteral("resolution: Resolution is required."));
+        // Assigned to the account's user, by its account id
+        links.assignIssueToMe(issue);
+        QTRY_COMPARE(done.size(), 4);
+        QVERIFY(last(2).toBool());
+        QCOMPARE(sent("PUT /rest/api/2/issue/IDS5-7/assignee"), QByteArray(R"({"accountId":"acc-1"})"));
+        // A comment, in Jira's markup
+        links.commentOnIssue(issue, QStringLiteral("Fixed in **this** change"));
+        QTRY_COMPARE(done.size(), 5);
+        QVERIFY(last(2).toBool());
+        QCOMPARE(sent("POST /rest/api/2/issue/IDS5-7/comment"), QByteArray(R"({"body":"Fixed in *this* change"})"));
+
+        // A new issue: the kinds the project takes (no sub-tasks), then it
+        QCOMPARE(links.issueSites(), QStringList{server.host()});
+        links.issueTypes(server.host(), QStringLiteral("IDS5"));
+        QTRY_COMPARE(done.size(), 6);
+        QCOMPARE(last(4).toList().size(), 1);
+        QCOMPARE(last(4).toList().first().toMap().value("name").toString(), QStringLiteral("Bug"));
+        links.createIssue(server.host(), QStringLiteral("IDS5"), QStringLiteral("1"), QStringLiteral("Crash on resize"),
+                          QStringLiteral("# Steps\n- resize"));
+        QTRY_COMPARE(done.size(), 7);
+        QVERIFY(last(2).toBool());
+        QCOMPARE(last(3).toString(), QStringLiteral("IDS5-8"));
+        QCOMPARE(last(4).toString(), QStringLiteral("https://%1/browse/IDS5-8").arg(server.host()));
+        const QJsonObject fields = QJsonDocument::fromJson(sent("POST /rest/api/2/issue ")).object().value("fields").toObject();
+        QCOMPARE(fields.value("project").toObject().value("key").toString(), QStringLiteral("IDS5"));
+        QCOMPARE(fields.value("description").toString(), QStringLiteral("h1. Steps\n* resize"));
+        // Refused: Jira's reason
+        links.createIssue(server.host(), QStringLiteral("IDS5"), QStringLiteral("1"), QString(), QString());
+        QTRY_COMPARE(done.size(), 8);
+        QVERIFY(!last(2).toBool());
+        QVERIFY(last(3).toString().contains(QStringLiteral("specify a summary")));
+        // The project keys of issues, most named first
+        QCOMPARE(links.projectsOf({issue, server.issue("QDS-1"), server.issue("IDS5-9"), QStringLiteral("https://example.org")}),
+                 (QStringList{QStringLiteral("IDS5"), QStringLiteral("QDS")}));
     }
 
     void issueWithBearerToken()

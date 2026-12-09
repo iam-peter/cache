@@ -348,6 +348,18 @@ ApplicationWindow {
               enabled: Links.accounts.list.some(a => a.provider === "jira") },
             { name: qsTr("Find issues by JQL (Jira)"), query: "jira: ",
               enabled: Links.accounts.list.some(a => a.provider === "jira") },
+            { name: qsTr("Change the issue's status or assign it (Jira)"),
+              enabled: selection.length === 1 && Board.getById(selection[0]).type === "link"
+                       && Links.canChange(Board.getById(selection[0]).text),
+              run: () => canvasView.openIssueMenu(selection[0]) },
+            { name: qsTr("Comment on the issue (Jira)"),
+              enabled: selection.length === 1 && Board.getById(selection[0]).type === "link"
+                       && Links.canChange(Board.getById(selection[0]).text),
+              run: () => canvasView.commentOn(Board.getById(selection[0]).text) },
+            { name: qsTr("Create a Jira issue from the note"),
+              enabled: selection.length === 1 && Board.getById(selection[0]).type === "note"
+                       && Links.accounts.list.some(a => a.provider === "jira"),
+              run: () => canvasView.newIssueFrom(selection[0]) },
             { name: qsTr("My open merge requests (GitLab)"), query: "mr:mine",
               enabled: Links.accounts.list.some(a => a.provider === "gitlab") },
             { name: qsTr("Merge requests waiting for my review (GitLab)"), query: "mr:review",

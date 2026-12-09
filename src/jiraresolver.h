@@ -40,7 +40,28 @@ public:
     // An issue as the API gives it, as a link's details
     static LinkInfo infoOf(const QString &key, const QJsonObject &issue);
 
+    // Changing issues, each answered once: whether it worked, why not (or
+    // what came of it), and what it found
+    using Answer = std::function<void(bool ok, const QString &message, const QVariant &value)>;
+    // Where issue `url` can move from its status: [{id, name, to, tone}]
+    void transitions(const QString &url, const Answer &done);
+    void transition(const QString &url, const QString &transitionId, const Answer &done);
+    // Assigned to whoever the account is
+    void assignToMe(const QString &url, const Answer &done);
+    // A comment from Markdown, as Jira's wiki markup
+    void comment(const QString &url, const QString &markdown, const Answer &done);
+    // The kinds of issue that can be created in `project` on `site`,
+    // sub-tasks aside: [{id, name}]
+    void issueTypes(const QString &site, const QString &project, const Answer &done);
+    // A new issue; answers with its key as the message and its address
+    void create(const QString &site, const QString &project, const QString &typeId, const QString &summary,
+                const QString &markdown, const Answer &done);
+
 private:
+    // `go` with the account, site and token for `url` (or for `site`)
+    void withToken(const QString &url, const QString &site,
+                   const std::function<void(const Account &, const QString &, const QByteArray &)> &go,
+                   const Answer &done);
     // Issues matching `jql`, at most `most` from each site; issue `key`
     // too if given; with `errors`, why a site refused when none came
     void find(const QString &jql, const QString &key, int most, bool errors, const Results &done);

@@ -319,6 +319,20 @@ request; the [website](pages/) is published from `pages/` by the
   board already are marked, and Enter goes to their card. The Tasks tab
   lists them too, under *Assigned to me*, with a button that adds those
   not on the board.
+- **Changing Jira issues**: a click on an issue card's status (or
+  *Change status or assign…* in its menu) asks Jira where the issue can
+  move from there, and moves it; the same menu assigns it to you and
+  comments on it. A comment is written in Markdown and sent as Jira's
+  markup. *Create a Jira issue from it…* in a note's menu makes an
+  issue of the note: its title the summary, the rest the description,
+  on the site and in the project of the issues at hand (a bug, if the
+  project has them); the issue's card goes beside the note, connected
+  to it, and the note keeps what Jira can't take, such as its pictures.
+  The card shows the change at once. A move Jira wants more for (a
+  resolution, say) is refused with what it asks; open the issue in the
+  browser for those. This needs no other rights than the account's: a
+  classic API token or a personal access token can do what its user
+  can (a scoped token needs `write:jira-work`).
 - **Boards in boards**: a card of another project (from the command
   palette: type its name, then *Add a card of …*) shows its canvas in
   miniature, with its notes' titles; double-click it to open that project.

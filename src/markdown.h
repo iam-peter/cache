@@ -71,4 +71,10 @@ QString issueKey(const QString &url);
 // [text](url), the brackets in the text made safe
 QString link(const QString &text, const QString &url);
 
+// A note's Markdown as Jira's wiki markup, for an issue's description or
+// a comment: headings, lists, quotes, tables, code, links and emphasis.
+// Pictures on the web stay; those of the project become their name, as
+// they can't go along.
+QString toJiraWiki(const QString &markdown);
+
 } // namespace Markdown

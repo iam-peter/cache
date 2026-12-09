@@ -92,6 +92,8 @@ qt_add_qml_module(cache
         qml/LinkEnds.qml
         qml/TemplateDialog.qml
         qml/HistoryDialog.qml
+        qml/CommentDialog.qml
+        qml/NewIssueDialog.qml
         qml/SettingsDialog.qml
         qml/Toast.qml
         qml/Icons.qml
