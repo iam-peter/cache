@@ -1333,6 +1333,168 @@ QStringList BoardModel::itemsIn(double x, double y, double w, double h) const
     return ids;
 }
 
+QPointF BoardModel::freeSpot(double x, double y, double w, double h, const QString &direction, double gap) const
+{
+    // What is in the way: sections hold what lies in them, pen lines are
+    // drawn over anything
+    QList<QRectF> taken;
+    for (const BoardItem &it : m_items) {
+        if (!isSection(it) && !isStroke(it) && !m_hidden.contains(it.id))
+            taken << QRectF(it.x, it.y, it.w, it.h);
+    }
+    // Clear of them by `gap`; touching that gap is fine
+    const double near = std::max(0.0, gap - 0.5);
+    const auto blocking = [&](double px, double py) {
+        const QRectF r = QRectF(px, py, w, h).adjusted(-near, -near, near, near);
+        QList<QRectF> found;
+        for (const QRectF &t : std::as_const(taken)) {
+            if (r.intersects(t))
+                found << t;
+        }
+        return found;
+    };
+    // Along one way: past whatever is in the way, until nothing is
+    const auto along = [&](double px, double py, bool down) {
+        for (int i = 0; i < 1000; ++i) {
+            const QList<QRectF> found = blocking(px, py);
+            if (found.isEmpty())
+                break;
+            for (const QRectF &t : found) {
+                if (down)
+                    py = std::max(py, t.bottom() + gap);
+                else
+                    px = std::max(px, t.right() + gap);
+            }
+        }
+        return QPointF(px, py);
+    };
+    if (direction == QLatin1String("down") || direction == QLatin1String("right"))
+        return along(x, y, direction == QLatin1String("down"));
+
+    // The nearest: where it is wanted, or beside one of the items nearby,
+    // on any of their sides, lined up with where it was wanted or with
+    // another of them
+    if (blocking(x, y).isEmpty())
+        return {x, y};
+    const QPointF wanted(x + w / 2, y + h / 2);
+    QList<QRectF> nearby = taken;
+    std::sort(nearby.begin(), nearby.end(), [&](const QRectF &a, const QRectF &b) {
+        const QPointF da = a.center() - wanted, db = b.center() - wanted;
+        return QPointF::dotProduct(da, da) < QPointF::dotProduct(db, db);
+    });
+    if (nearby.size() > 60)
+        nearby.resize(60);
+    QList<double> xs{x}, ys{y};
+    for (const QRectF &t : std::as_const(nearby)) {
+        xs << t.right() + gap << t.left() - gap - w << t.left();
+        ys << t.bottom() + gap << t.top() - gap - h << t.top();
+    }
+    QList<QPointF> spots;
+    spots.reserve(xs.size() * ys.size());
+    for (double px : std::as_const(xs)) {
+        for (double py : std::as_const(ys))
+            spots << QPointF(px, py);
+    }
+    std::sort(spots.begin(), spots.end(), [&](const QPointF &a, const QPointF &b) {
+        const QPointF da = a - QPointF(x, y), db = b - QPointF(x, y);
+        return QPointF::dotProduct(da, da) < QPointF::dotProduct(db, db);
+    });
+    for (const QPointF &spot : std::as_const(spots)) {
+        if (blocking(spot.x(), spot.y()).isEmpty())
+            return spot;
+    }
+    return along(x, y, true);
+}
+
+QStringList BoardModel::addLinkCards(const QStringList &urls, double cx, double cy, int belowRow)
+{
+    if (m_projectPath.isEmpty() || urls.isEmpty())
+        return {};
+    constexpr double kGap = 24;
+    constexpr double kHeight = 200;
+    const bool below = valid(belowRow) && m_items.at(belowRow).type == QLatin1String("link");
+    const double w = below ? m_items.at(belowRow).w : 320;
+    // Where each goes
+    QList<QPointF> spots;
+    if (below) {
+        // Down its column, past what is in the way
+        const BoardItem &from = m_items.at(belowRow);
+        QPointF at(from.x, from.y + from.h + kGap);
+        for (qsizetype i = 0; i < urls.size(); ++i) {
+            at = freeSpot(at.x(), at.y(), w, kHeight, QStringLiteral("down"), kGap);
+            spots << at;
+            at.ry() += kHeight + kGap;
+        }
+    } else {
+        // A block where nothing lies: a column, or columns of six
+        const qsizetype n = urls.size();
+        const qsizetype columns = (n + 5) / 6;
+        const qsizetype rows = (n + columns - 1) / columns;
+        const double bw = columns * w + (columns - 1) * kGap;
+        const double bh = rows * kHeight + (rows - 1) * kGap;
+        const QPointF at = freeSpot(std::round(cx - bw / 2), std::round(cy - kHeight / 2), bw, bh, {}, kGap);
+        for (qsizetype i = 0; i < n; ++i)
+            spots << at + QPointF((i / rows) * (w + kGap), (i % rows) * (kHeight + kGap));
+    }
+    pushUndo();
+    QStringList ids;
+    for (qsizetype i = 0; i < urls.size(); ++i) {
+        BoardItem it;
+        it.id = newId();
+        it.type = QStringLiteral("link");
+        it.x = std::round(spots.at(i).x());
+        it.y = std::round(spots.at(i).y());
+        it.w = w;
+        it.h = kHeight;
+        it.text = urls.at(i);
+        it.z = topZ() + 1;
+        ids << m_items.at(appendItem(it)).id;
+    }
+    return ids;
+}
+
+void BoardModel::fitHeight(const QString &id, double h)
+{
+    const int row = indexOf(id);
+    if (!valid(row) || m_items.at(row).locked)
+        return;
+    h = std::max(20.0, std::round(h));
+    const double delta = h - m_items.at(row).h;
+    if (std::abs(delta) < 0.5)
+        return;
+    // What is stacked under it, in turn: lying at most this far below the
+    // one above (as far as it grows, when it grows more), side by side
+    // with it
+    constexpr double kStacked = 48;
+    QList<int> stacked;
+    QSet<int> seen{row};
+    QList<int> queue{row};
+    while (!queue.isEmpty()) {
+        const int at = queue.takeFirst();
+        const BoardItem &above = m_items.at(at);
+        const double bottom = above.y + above.h;
+        const double reach = at == row ? std::max(kStacked, delta + kStacked) : kStacked;
+        for (int i = 0; i < m_items.size(); ++i) {
+            const BoardItem &it = m_items.at(i);
+            if (seen.contains(i) || isSection(it) || isStroke(it) || it.locked || m_hidden.contains(it.id))
+                continue;
+            if (it.x < above.x + above.w && it.x + it.w > above.x && it.y >= bottom - 1 && it.y <= bottom + reach) {
+                seen.insert(i);
+                queue << i;
+                stacked << i;
+            }
+        }
+    }
+    m_items[row].h = h;
+    emitRow(row, kGeometryRoles);
+    for (int i : std::as_const(stacked)) {
+        m_items[i].y += delta;
+        emitRow(i, kGeometryRoles);
+    }
+    updateDerived();
+    markDirty();
+}
+
 QStringList BoardModel::contentsOf(const QString &sectionId) const
 {
     const int row = indexOf(sectionId);

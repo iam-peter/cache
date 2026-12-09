@@ -47,7 +47,9 @@ Item {
     // A link card's details that can be pulled out as nodes: [{key, name, value}]
     readonly property var pullable: isLink && body.item && body.item.parts ? body.item.parts.filter(p => p.out) : []
     // Folded: as tall as its title (a link card) or strip (a section)
-    readonly property bool fixedHeight: (isLink && itemCompact) || (isSection && itemCollapsed)
+    // An issue's or a review's card fits its height itself
+    readonly property bool autoHeight: isLink && !!body.item && body.item.autoFits === true
+    readonly property bool fixedHeight: (isLink && itemCompact) || autoHeight || (isSection && itemCollapsed)
 
     // Pictures of the canvas show no selection
     readonly property bool selected: !canvas.exporting && canvas.selection.indexOf(itemId) >= 0
@@ -647,7 +649,7 @@ Item {
                         onClicked: root.canvas.addRelatedCards(root.itemId)
                     }
                     Tip {
-                        visible: (root.isNote || (root.isLink && !root.itemCompact)) && !root.formatting
+                        visible: (root.isNote || (root.isLink && !root.itemCompact && !root.autoHeight)) && !root.formatting
                         iconName: "move-vertical"
                         tip: qsTr("Fit the height to the content")
                         onClicked: root.fitToContent()

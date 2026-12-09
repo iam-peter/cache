@@ -366,10 +366,12 @@ Item {
         else
             toast.show(qsTr("Nothing to add"))
     }
-    // Pasting with a note selected adds media to that note
+    // Pasting with a note selected adds media to that note; web links with
+    // a link card selected go down its column
     function pasteAt(pt) {
         const row = selectedRow()
-        const target = row >= 0 && Board.get(row).type === "note" ? row : -1
+        const kind = row >= 0 ? Board.get(row).type : ""
+        const target = kind === "note" || kind === "link" ? row : -1
         const ids = Board.pasteFromClipboard(pt.x, pt.y, target)
         if (ids.length > 0)
             setSelection(ids)
@@ -397,13 +399,15 @@ Item {
                                                       : qsTr("%1 locked items kept: unlock them to delete them.").arg(locked.length))
         }
     }
-    // A link card for `url` in the middle of the view, selected
+    // A link card for `url` in the middle of the view, or nearby where
+    // nothing lies, selected
     function addLinkCard(url) {
         const c = centerWorld()
-        const row = Board.addItem("link", Math.round(c.x - 160), Math.round(c.y - 100), 320, 200, "", url)
-        if (row >= 0)
-            setSelection([Board.get(row).id])
-        return row
+        const ids = Board.addLinkCards([url], c.x, c.y)
+        if (ids.length === 0)
+            return -1
+        setSelection(ids)
+        return Board.indexOf(ids[0])
     }
     // A card of another project of the workspace, by its folder's name
     function addBoardCard(project) {
@@ -448,19 +452,33 @@ Item {
                 toast.show(qsTr("The changes of %1 are on the board already").arg(key))
                 return
             }
-            // A column to the right of the issue
+            // A column to the right of the issue: below the changes it has
+            // there already, past whatever else is in the way. They fit
+            // their height once read, and the column closes up.
             const w = 320, h = 190, gap = 24
-            const x = Math.round(issue.x + issue.w + 96)
+            let x = Math.round(issue.x + issue.w + 96)
             let y = Math.round(issue.y)
+            const before = Board.links.filter(l => l.from === wanted.id)
+                                      .map(l => Board.getById(l.to))
+                                      .filter(it => it.id && it.type === "link" && !it.hidden && it.x > issue.x + issue.w)
+            if (before.length > 0) {
+                const last = before.reduce((a, b) => b.y + b.h > a.y + a.h ? b : a)
+                x = last.x
+                y = last.y + last.h + gap
+            }
             const added = []
             for (const r of fresh) {
-                const row = Board.addItem("link", x, y, w, h, "", r.url)
+                const at = Board.freeSpot(x, y, w, h, "down", gap)
+                const row = Board.addItem("link", Math.round(at.x), Math.round(at.y), w, h, "", r.url)
                 if (row < 0)
                     continue
+                if (added.length > 0)
+                    Board.mergeUndo() // one step to undo, connectors too
                 const id = Board.get(row).id
                 Board.addLink(wanted.id, id, "right", "left")
+                Board.mergeUndo()
                 added.push(id)
-                y += h + gap
+                y = at.y + h + gap
             }
             setSelection(added)
             // The issue and its changes in view, not zoomed in for it
@@ -499,25 +517,9 @@ Item {
         let y = side === "bottom" ? outer.y + outer.h + gap : side === "top" ? outer.y - above - gap - h : card.y
         // Along the side: down beside it, rightwards above or below it
         const across = side === "left" || side === "right"
-        const taken = (r) => {
-            for (let row = 0; row < Board.count; ++row) {
-                const it = Board.get(row)
-                if (it.hidden || it.type === "section" || it.type === "stroke")
-                    continue
-                if (it.x < r.x + r.w && it.x + it.w > r.x && it.y < r.y + r.h && it.y + it.h > r.y)
-                    return it
-            }
-            return null
-        }
-        for (let i = 0; i < 200; ++i) {
-            const it = taken({ x: x, y: y, w: w, h: h })
-            if (!it)
-                break
-            if (across)
-                y = it.y + it.h + 8
-            else
-                x = it.x + it.w + 8
-        }
+        const at = Board.freeSpot(x, y, w, h, across ? "down" : "right", 8)
+        x = at.x
+        y = at.y
         const opposite = { right: "left", left: "right", top: "bottom", bottom: "top" }
         const row = Board.addField(cardId, Math.round(x), Math.round(y), w, h, key, side, opposite[side])
         if (row >= 0)
@@ -1868,7 +1870,9 @@ Item {
         onDropped: (drop) => {
             const pt = view.toWorld(drop.x, drop.y)
             const hit = Board.targetAt(pt.x, pt.y)
-            const target = view.isEditing || !hit || Board.getById(hit).type !== "note" ? -1 : Board.indexOf(hit)
+            // Into a note; web links onto a link card go down its column
+            const kind = hit ? Board.getById(hit).type : ""
+            const target = view.isEditing || (kind !== "note" && kind !== "link") ? -1 : Board.indexOf(hit)
             drop.acceptProposedAction()
             const formats = {}
             for (const format of drop.formats) {

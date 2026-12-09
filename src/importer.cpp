@@ -67,9 +67,9 @@ bool richText(const QString &html)
     return !text.trimmed().isEmpty() && formatting.match(html).hasMatch();
 }
 
-// The one web page `mime` holds, if that is all it holds: no image, no
-// files, not several addresses
-QString lonePage(const QMimeData *mime)
+// The web pages `mime` holds, if that is all it holds: addresses alone (no
+// image, no files, no words around them), at most fifty
+QStringList webPages(const QMimeData *mime)
 {
     if (mime->hasImage())
         return {};
@@ -80,18 +80,26 @@ QString lonePage(const QMimeData *mime)
         if (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https"))
             web << url.toString();
     }
+    // Addresses alone, one or several, as plain text: not words around them
     const QString text = mime->hasText() ? mime->text().trimmed() : QString();
-    if (web.isEmpty() && Markdown::isWebUrl(text))
-        web << QUrl(text).toString();
+    if (web.isEmpty() && !text.isEmpty()) {
+        static const QRegularExpression space(QStringLiteral(R"(\s+)"));
+        for (const QString &word : text.split(space, Qt::SkipEmptyParts)) {
+            if (!Markdown::isWebUrl(word))
+                return {};
+            web << QUrl(word).toString();
+        }
+    }
     web.removeDuplicates();
-    if (web.size() != 1)
+    if (web.isEmpty() || web.size() > 50)
         return {};
-    const QUrl url(web.first());
     const QString html = mime->hasHtml() ? mime->html() : QString();
-    if (kImageExt.contains(QFileInfo(url.path()).suffix().toLower())
-        || (html.contains(QStringLiteral("<img"), Qt::CaseInsensitive) && html.contains(web.first().toHtmlEscaped())))
-        return {};
-    return web.first();
+    for (const QString &page : std::as_const(web)) {
+        if (kImageExt.contains(QFileInfo(QUrl(page).path()).suffix().toLower())
+            || (html.contains(QStringLiteral("<img"), Qt::CaseInsensitive) && html.contains(page.toHtmlEscaped())))
+            return {};
+    }
+    return web;
 }
 
 // A file name for something from the web
@@ -177,7 +185,10 @@ int BoardModel::importUrls(const QVariantList &urls, double cx, double cy, int t
 //   files                           notes from text and Markdown files, tables
 //                                   from CSV, the rest into one note (images
 //                                   and videos shown, other files attached)
-//   anything else                   Markdown (see markdownFromMime) in a new
+//   web addresses alone             a link card each (see addLinkCards): down
+//                                   the column of targetRow's link card, or
+//                                   where nothing lies
+//   anything else                  Markdown (see markdownFromMime) in a new
 //                                   note, or appended to targetRow's note when
 //                                   it is media or appendText is set (a drop)
 QStringList BoardModel::insertMime(const QMimeData *mime, double cx, double cy, int targetRow, bool appendText)
@@ -238,13 +249,12 @@ QStringList BoardModel::insertMime(const QMimeData *mime, double cx, double cy, 
         return ids;
     }
 
-    // A web page on its own, on the canvas: a card showing it
+    // Web pages and nothing else, on the canvas: a card showing each, where
+    // nothing lies, or down the column of the link card selected
     if (!targetIsNote && !mime->hasFormat(kAppMarkdown) && Markdown::tableFromCells(mime->text()).isEmpty()) {
-        const QString page = lonePage(mime);
-        if (!page.isEmpty()) {
-            const int row = addItem(QStringLiteral("link"), std::round(cx - 160), std::round(cy - 100), 320, 200, {}, page);
-            return row >= 0 ? QStringList{m_items.at(row).id} : QStringList();
-        }
+        const QStringList pages = webPages(mime);
+        if (!pages.isEmpty())
+            return addLinkCards(pages, cx, cy, targetRow);
     }
 
     bool media = false;

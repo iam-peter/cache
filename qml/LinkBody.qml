@@ -126,6 +126,8 @@ Item {
             editor.forceActiveFocus()
         } else {
             commit()
+            if (autoFits)
+                fitSoon.restart()
         }
     }
 
@@ -145,14 +147,44 @@ Item {
             return 0
         return picture.design ? Math.min(w * 1.2, w * picture.implicitHeight / picture.implicitWidth) : w / 1.91
     }
+    // How tall it is with all it shows: its words, and its picture if that
+    // gets room
+    readonly property real neededHeight: {
+        const shown = pictureHeightFor(body.width - 2)
+        return Math.max(body.card.minH, Math.ceil(textNeed + (shown >= 64 ? shown + 2 : 0)))
+    }
     // Exactly as tall as what it shows: smaller too
     function fitToContent() {
         if (body.compact)
             return
-        const shown = pictureHeightFor(body.width - 2)
-        const h = Math.max(body.card.minH, Math.ceil(textNeed + (shown >= 64 ? shown + 2 : 0)))
-        if (Math.abs(h - body.card.height) > 1)
-            Board.setGeometry(body.card.index, body.card.x, body.card.y, body.card.width, h)
+        if (Math.abs(neededHeight - body.card.height) > 1)
+            Board.setGeometry(body.card.index, body.card.x, body.card.y, body.card.width, neededHeight)
+    }
+    // An issue (Jira's) or a review (a Gerrit change) is always as tall as
+    // what it shows: once read, as its details change, after resizing. What
+    // is stacked under it moves along, keeping its gaps.
+    readonly property bool autoFits: known && !compact
+                                     && (info.source === "jira" || (info.source === "gerrit" && (info.code || "") === ""))
+    function autoFit() {
+        // Not while it is being resized: once that is done
+        if (!autoFits || editing || card.itemLocked || body.width <= 0 || Math.abs(card.width - card.itemWidth) > 1
+            || Math.abs(card.height - card.itemHeight) > 1)
+            return
+        if (Math.abs(neededHeight - card.itemHeight) > 1)
+            Board.fitHeight(card.itemId, neededHeight)
+    }
+    onNeededHeightChanged: if (autoFits) fitSoon.restart()
+    onAutoFitsChanged: if (autoFits) fitSoon.restart()
+    Connections {
+        target: body.card
+        enabled: body.autoFits
+        function onItemWidthChanged() { fitSoon.restart() }
+        function onItemHeightChanged() { fitSoon.restart() }
+    }
+    Timer {
+        id: fitSoon
+        interval: 50
+        onTriggered: body.autoFit()
     }
 
     FontMetrics {

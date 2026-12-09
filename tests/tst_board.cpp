@@ -1044,6 +1044,113 @@ private slots:
         QVERIFY(again.getById(id).value("locked").toBool());
     }
 
+    void linkCardsFindRoom()
+    {
+        BoardModel board;
+        board.load(project("linkroom"));
+        const auto rect = [&](const QString &id) {
+            const QVariantMap it = board.getById(id);
+            return QRectF(it.value("x").toDouble(), it.value("y").toDouble(), it.value("w").toDouble(),
+                          it.value("h").toDouble());
+        };
+        const auto clearOfAll = [&](const QString &id) {
+            const QRectF r = rect(id);
+            for (int row = 0; row < board.rowCount(); ++row) {
+                const QString other = board.get(row).value("id").toString();
+                if (other != id && board.get(row).value("type") != QStringLiteral("section") && rect(other).intersects(r))
+                    return false;
+            }
+            return true;
+        };
+        // Where nothing lies: where it was meant to go
+        QCOMPARE(board.freeSpot(0, 0, 100, 100), QPointF(0, 0));
+        const QString note = board.get(board.addNote(0, 0, QStringLiteral("# In the way"), 300, 200)).value("id").toString();
+        // Taken: the nearest place beside it, a gap away
+        const QPointF spot = board.freeSpot(100, 50, 100, 100);
+        QVERIFY(!QRectF(spot, QSizeF(100, 100)).adjusted(-23, -23, 23, 23).intersects(rect(note)));
+        QVERIFY(QLineF(spot, QPointF(100, 50)).length() <= 200);
+        QCOMPARE(board.freeSpot(0, 0, 100, 100, QStringLiteral("down")), QPointF(0, 224));
+        QCOMPARE(board.freeSpot(0, 0, 100, 100, QStringLiteral("right")), QPointF(324, 0));
+        // Sections hold what lies in them
+        board.addItem(QStringLiteral("section"), -1000, -1000, 3000, 3000);
+        QCOMPARE(board.freeSpot(0, 0, 100, 100, QStringLiteral("down")), QPointF(0, 224));
+
+        // The same issue pasted twice where the pointer rests: side by side,
+        // not on top of each other
+        const QString issue = QStringLiteral("https://example.atlassian.net/browse/IDS5-1");
+        const QString a = board.dropData({{"text/plain", issue.toUtf8()}}, 150, 100).value(0);
+        const QString b = board.dropData({{"text/plain", issue.toUtf8()}}, 150, 100).value(0);
+        QVERIFY(clearOfAll(a));
+        QVERIFY(clearOfAll(b));
+        // With a link card selected, the next goes below it
+        const QString c = board.dropData({{"text/plain", "https://example.atlassian.net/browse/IDS5-2"}}, 0, 0,
+                                         board.indexOf(b)).value(0);
+        QCOMPARE(rect(c).x(), rect(b).x());
+        QVERIFY(rect(c).y() >= rect(b).bottom() + 24);
+        QVERIFY(clearOfAll(c));
+
+        // Several addresses alone: a card each, in a column, one undo step
+        const int before = board.rowCount();
+        const QStringList three = board.dropData(
+            {{"text/plain", "https://example.atlassian.net/browse/IDS5-3\n"
+                            "https://example.atlassian.net/browse/IDS5-4\n"
+                            "  https://codereview.qt-project.org/c/qt/qtbase/+/1"}},
+            2000, 0);
+        QCOMPARE(three.size(), 3);
+        for (const QString &id : three) {
+            QCOMPARE(board.getById(id).value("type").toString(), QStringLiteral("link"));
+            QVERIFY(clearOfAll(id));
+        }
+        QCOMPARE(rect(three.at(1)).topLeft(), rect(three.at(0)).bottomLeft() + QPointF(0, 24));
+        board.undo();
+        QCOMPARE(board.rowCount(), before);
+        // Many: columns of six
+        QStringList urls;
+        for (int i = 0; i < 8; ++i)
+            urls << QStringLiteral("https://example.org/%1").arg(i);
+        const QStringList eight = board.addLinkCards(urls, 5000, 0);
+        QCOMPARE(rect(eight.at(3)).x(), rect(eight.at(0)).x());
+        QCOMPARE(rect(eight.at(4)).x(), rect(eight.at(0)).x() + 320 + 24);
+        QCOMPARE(rect(eight.at(4)).y(), rect(eight.at(0)).y());
+        // Words around an address: a note, as ever
+        const QStringList words = board.dropData({{"text/plain", "See https://example.org/x please"}}, 9000, 0);
+        QCOMPARE(board.getById(words.value(0)).value("type").toString(), QStringLiteral("note"));
+    }
+
+    void fittingKeepsWhatIsStackedUnder()
+    {
+        BoardModel board;
+        board.load(project("fitstack"));
+        const auto id = [&](int row) { return board.get(row).value("id").toString(); };
+        const QString card = id(board.addItem(QStringLiteral("link"), 0, 0, 320, 200, {}, QStringLiteral("https://example.org/a")));
+        const QString next = id(board.addItem(QStringLiteral("link"), 0, 224, 320, 200, {}, QStringLiteral("https://example.org/b")));
+        const QString last = id(board.addNote(20, 448, QStringLiteral("# Under"), 300, 100));
+        const QString beside = id(board.addNote(400, 210, QStringLiteral("# Beside"), 300, 100));
+        const QString far = id(board.addNote(0, 1000, QStringLiteral("# Far"), 300, 100));
+        const auto y = [&](const QString &i) { return board.getById(i).value("y").toDouble(); };
+        const int undoable = board.canUndo();
+        // Taller: the column moves down along
+        board.fitHeight(card, 260);
+        QCOMPARE(board.getById(card).value("h").toDouble(), 260.0);
+        QCOMPARE(y(next), 284.0);
+        QCOMPARE(y(last), 508.0);
+        QCOMPARE(y(beside), 210.0);
+        QCOMPARE(y(far), 1000.0);
+        // Shorter: it closes up
+        board.fitHeight(card, 150);
+        QCOMPARE(y(next), 174.0);
+        QCOMPARE(y(last), 398.0);
+        // Growing past a wide gap still pushes what it would cover
+        board.fitHeight(next, 600);
+        QCOMPARE(y(last), 798.0);
+        QCOMPARE(y(far), 1000.0);
+        // Past what lay far below it too, once it would cover that
+        board.fitHeight(next, 1000);
+        QCOMPARE(y(far), 1400.0);
+        // A settling, not a step of its own
+        QCOMPARE(int(board.canUndo()), undoable);
+    }
+
     void boardPreviews()
     {
         // Another project next to this one, with a note and a section

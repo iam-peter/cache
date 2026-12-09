@@ -280,6 +280,16 @@ public:
                              const QString &fromSide = {}, const QString &toSide = {});
     // Lays the branch below `rootId` out as a tree to its right
     Q_INVOKABLE void tidy(const QString &rootId);
+    // Link cards for `urls`, one undo step; returns their ids. Below link
+    // card `belowRow` (as wide), continuing its column, or else around
+    // (cx, cy) where nothing lies: in a column, or for many in columns of
+    // six, read downwards
+    Q_INVOKABLE QStringList addLinkCards(const QStringList &urls, double cx, double cy, int belowRow = -1);
+    // Item `id` (a link card that fits what it shows) made `h` tall, and
+    // what is stacked under it (each lying at most a gap below the one
+    // above, side by side with it) moved along, so it keeps its gaps. No
+    // undo step of its own: it settles what the last one did.
+    Q_INVOKABLE void fitHeight(const QString &id, double h);
 
     // Queries
     Q_INVOKABLE int indexOf(const QString &id) const;
@@ -295,6 +305,12 @@ public:
     // Notes and shapes under (x, y); sections and strokes are skipped
     Q_INVOKABLE QString targetAt(double x, double y, const QString &except = {}) const;
     Q_INVOKABLE QStringList itemsIn(double x, double y, double w, double h) const;
+    // Where a w×h item meant for (x, y) lies clear of every item shown
+    // (sections and pen lines aside), `gap` from them: with direction ""
+    // the nearest such place, with "down" or "right" the first one that
+    // way, past what is in the way
+    Q_INVOKABLE QPointF freeSpot(double x, double y, double w, double h, const QString &direction = {},
+                                 double gap = 24) const;
     // What moves with a section: the items lying wholly inside it
     Q_INVOKABLE QStringList contentsOf(const QString &sectionId) const;
     // The note of this project with that title, or ""

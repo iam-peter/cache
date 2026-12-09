@@ -159,7 +159,13 @@ request; the [website](pages/) is published from `pages/` by the
 - **Link cards**: a web address pasted or dropped on empty canvas (or
   **New link card here** in the canvas menu) becomes a card with the
   page's picture, title, description and site; a Jira issue's card shows
-  its key, status, summary and fields. The button beside the site, or
+  its key, status, summary and fields. A new card goes where nothing
+  lies, the nearest free place to the pointer; with a link card selected
+  it goes below it, so pasting one address after another builds a
+  column. Several addresses pasted at once (and nothing else) become a
+  card each, in a column, or columns of six. A Jira issue's or Gerrit
+  change's card is always as tall as what it shows, and what is stacked
+  under it moves along, keeping its gaps. The button beside the site, or
   `Ctrl`+click on the title, opens it; double-click changes the address.
   Pasted into a note, an address stays a Markdown link. The eye in a
   card's toolbar chooses what it shows (picture, description, status and
@@ -202,7 +208,8 @@ request; the [website](pages/) is published from `pages/` by the
   link to a file of a patch set shows its lines. The command palette
   searches changes and lists your open ones and those waiting for your
   review (also in the Tasks tab). A Jira issue's card adds cards of the
-  changes naming its key, connected to it.
+  changes naming its key, connected to it: in a column to its right,
+  below the changes it has there already and past anything in the way.
 - **Figma designs**: with a Figma personal access token (Settings,
   Accounts), a link to a frame or component shows it as Figma renders it,
   on its link card and in its hover card, with its name, size and file;
