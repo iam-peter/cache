@@ -15,7 +15,13 @@ import Cache
 //
 // #words narrow it: "#figma button" asks Figma alone, "#notes #sections
 // plan" looks in notes and sections only. Typing # offers them; Tab or
-// Enter takes the first.
+// Enter takes the first. "jira:mine" (and :sprint, :reported, :watching,
+// :recent) lists the user's own issues, "jira: <JQL>" any.
+//
+// Found issues, pages and changes can be ticked (Ctrl+Enter, or their
+// box), across searches, and added together (Ctrl+Shift+Enter, or the
+// button below): ticked ones, or else every one listed. Those on the
+// board already are marked, and Enter goes to their card.
 Popup {
     id: palette
 
@@ -26,6 +32,34 @@ Popup {
     // What the services found for `query`, by source ("jira", …)
     property var remote: ({})
     property var entries: []
+    // What is ticked, to add together: {url: {url, status}}
+    property var ticked: ({})
+    readonly property int tickedCount: Object.keys(ticked).length
+    // The link cards on the board (see CanvasView.linkCardIds)
+    property var onBoard: ({})
+    // What "Add" takes: the ticked ones, or else every one found and listed
+    // that isn't on the board
+    readonly property var toAdd: tickedCount > 0 ? Object.values(ticked)
+                                 : entries.filter(e => e.url && !e.error && !e.card)
+                                          .map(e => ({ url: e.url, status: e.status || "" }))
+    function tick(entry) {
+        if (!entry || !entry.url || entry.error || entry.card)
+            return
+        const t = Object.assign({}, ticked)
+        if (t[entry.url])
+            delete t[entry.url]
+        else
+            t[entry.url] = { url: entry.url, status: entry.status || "" }
+        ticked = t
+    }
+    function addAll() {
+        const list = toAdd
+        if (list.length === 0)
+            return
+        close()
+        canvas.addLinkCardsHere(list.map(e => e.url),
+                                canvas.groupByStatus ? list.map(e => e.status || qsTr("No status")) : [])
+    }
 
     // What can be narrowed to: Cache's own lists, then the services (with
     // the account provider each needs)
@@ -35,7 +69,7 @@ Popup {
         { key: "sections", hint: qsTr("Sections of this canvas") },
         { key: "cards", hint: qsTr("Link and board cards of this canvas") },
         { key: "projects", hint: qsTr("Projects") },
-        { key: "jira", hint: qsTr("Jira issues"), provider: "jira" },
+        { key: "jira", hint: qsTr("Jira issues; jira:mine for yours, jira: and JQL for any"), provider: "jira" },
         { key: "confluence", hint: qsTr("Confluence pages"), provider: "jira" },
         { key: "gitlab", hint: qsTr("GitLab projects, merge requests and issues"), provider: "gitlab" },
         { key: "github", hint: qsTr("GitHub repositories, pull requests and issues"), provider: "github" },
@@ -70,8 +104,11 @@ Popup {
         return { scopes: chosen, partial: partial, text: rest.join(" ") }
     }
     readonly property var parsed: parse(query)
-    // The services to ask: those named, or all of them
-    readonly property var asked: parsed.scopes.length === 0 ? services
+    // The services to ask: the one a query like "jira:mine" is for, those
+    // named, or all of them
+    readonly property string owner: Links.ownerOf(parsed.text)
+    readonly property var asked: owner !== "" ? [owner]
+                                 : parsed.scopes.length === 0 ? services
                                  : services.filter(s => parsed.scopes.indexOf(s) >= 0)
     function wants(key) {
         return parsed.scopes.length === 0 || parsed.scopes.indexOf(key) >= 0
@@ -149,7 +186,8 @@ Popup {
         for (const source of asked) {
             for (const r of (remote[source] || []))
                 list.push({ section: names[source], title: r.title, detail: r.detail, status: r.status || "",
-                            tone: r.tone || "", url: r.url, error: r.error === true })
+                            tone: r.tone || "", url: r.url, error: r.error === true,
+                            card: r.url ? canvas.cardIn(onBoard, r.url) : "" })
         }
         entries = list
         results.currentIndex = list.length > 0 ? 0 : -1
@@ -182,6 +220,8 @@ Popup {
         } else if (entry.url) {
             if (browser)
                 Qt.openUrlExternally(entry.url)
+            else if (entry.card)
+                canvas.focusItem(entry.card) // on the board already
             else
                 canvas.addLinkCard(entry.url)
         }
@@ -201,6 +241,8 @@ Popup {
         field.text = ""
         query = ""
         remote = ({})
+        ticked = ({})
+        onBoard = canvas.linkCardIds()
         refresh()
         field.forceActiveFocus()
     }
@@ -210,7 +252,8 @@ Popup {
         interval: 400
         onTriggered: {
             const text = palette.parsed.text.trim()
-            if (text.length >= 3 && palette.asked.length > 0)
+            // Not a prefix alone ("jira:"), its query still to come
+            if (text.length >= 3 && palette.asked.length > 0 && !/^[a-z]+:$/.test(text))
                 Links.search(text, palette.parsed.scopes.length > 0 ? palette.asked : [])
         }
     }
@@ -254,6 +297,16 @@ Popup {
                     if (first)
                         palette.complete(first.scope)
                     event.accepted = true
+                } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                           && (event.modifiers & Qt.ControlModifier)) {
+                    // Ctrl+Enter ticks and goes on; with Shift, adds them
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        palette.addAll()
+                    } else {
+                        palette.tick(palette.entries[results.currentIndex])
+                        results.incrementCurrentIndex()
+                    }
+                    event.accepted = true
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     palette.activate(palette.entries[results.currentIndex], event.modifiers & Qt.ShiftModifier)
                     event.accepted = true
@@ -292,6 +345,15 @@ Popup {
                 onClicked: palette.activate(modelData, false)
                 contentItem: RowLayout {
                     spacing: Styles.Primitives.spacing.sp100
+                    // To add with others
+                    CheckBox {
+                        visible: !!row.modelData.url && !row.modelData.error
+                        enabled: !row.modelData.card
+                        checked: !!palette.ticked[row.modelData.url] || !!row.modelData.card
+                        padding: 0
+                        focusPolicy: Qt.NoFocus
+                        onClicked: palette.tick(row.modelData)
+                    }
                     Label {
                         Layout.fillWidth: true
                         text: row.modelData.title
@@ -315,6 +377,13 @@ Popup {
                             font.pixelSize: Styles.Primitives.fontSize.small
                             font.weight: Styles.Primitives.fontWeight.semiBold
                         }
+                    }
+                    Label {
+                        visible: !!row.modelData.card
+                        text: qsTr("On the board")
+                        color: Theme.textMuted
+                        font.pixelSize: Styles.Primitives.fontSize.small
+                        font.italic: true
                     }
                     Label {
                         visible: text !== ""
@@ -345,6 +414,39 @@ Popup {
             color: Theme.textMuted
             font.pixelSize: Styles.Primitives.fontSize.small
             leftPadding: Styles.Primitives.spacing.sp075
+        }
+
+        // Adding several at once
+        RowLayout {
+            Layout.fillWidth: true
+            visible: palette.tickedCount > 0 || palette.toAdd.length > 1
+            spacing: Styles.Primitives.spacing.sp100
+            Label {
+                Layout.fillWidth: true
+                leftPadding: Styles.Primitives.spacing.sp075
+                text: palette.tickedCount > 0
+                      ? (palette.tickedCount === 1 ? qsTr("1 ticked") : qsTr("%1 ticked").arg(palette.tickedCount))
+                      : qsTr("Ctrl+Enter ticks one to add with others")
+                color: Theme.textMuted
+                font.pixelSize: Styles.Primitives.fontSize.small
+                elide: Text.ElideRight
+            }
+            CheckBox {
+                text: qsTr("In sections by status")
+                checked: palette.canvas.groupByStatus
+                focusPolicy: Qt.NoFocus
+                onToggled: palette.canvas.groupByStatus = checked
+            }
+            Button {
+                text: palette.tickedCount > 0 ? qsTr("Add ticked (%1)").arg(palette.tickedCount)
+                                              : qsTr("Add all (%1)").arg(palette.toAdd.length)
+                focusPolicy: Qt.NoFocus
+                highlighted: true
+                onClicked: palette.addAll()
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                ToolTip.text: Theme.keys("Ctrl+Shift+Enter")
+            }
         }
     }
 }

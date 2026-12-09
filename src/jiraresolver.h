@@ -26,12 +26,24 @@ public:
     void signIn(const Account &account, const QByteArray &token, const SignedIn &done) override;
 
     // Issues whose text has `query`, on every Atlassian site there is an
-    // account for; an issue key also finds that issue
+    // account for; an issue key also finds that issue. "jira:mine",
+    // "jira:sprint", "jira:reported", "jira:watching" and "jira:recent"
+    // find the user's own (up to 50 a site), "jira:" and JQL that JQL;
+    // a query Jira refuses answers with why. Rows also carry the issue's
+    // key, type and priority.
     void search(const QString &query, const Results &done) override;
+    // The open issues assigned to the user
+    void assigned(const Results &done) override;
+    // The JQL a "jira:…" query stands for; empty for text to look for
+    static QString jqlFor(const QString &query);
 
     // An issue as the API gives it, as a link's details
     static LinkInfo infoOf(const QString &key, const QJsonObject &issue);
 
 private:
+    // Issues matching `jql`, at most `most` from each site; issue `key`
+    // too if given; with `errors`, why a site refused when none came
+    void find(const QString &jql, const QString &key, int most, bool errors, const Results &done);
+
     Links *m_links;
 };

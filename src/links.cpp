@@ -872,15 +872,27 @@ void Links::discover(const QString &host)
         });
 }
 
+QString Links::ownerOf(const QString &query)
+{
+    static const QHash<QString, QString> owners{{QStringLiteral("jira"), QStringLiteral("jira")},
+                                                {QStringLiteral("mr"), QStringLiteral("gitlab")},
+                                                {QStringLiteral("pr"), QStringLiteral("github")},
+                                                {QStringLiteral("gerrit"), QStringLiteral("gerrit")}};
+    static const QRegularExpression prefix(QStringLiteral(R"(^\s*([a-z]+):\s*\S)"));
+    const QRegularExpressionMatch m = prefix.match(query);
+    return m.hasMatch() ? owners.value(m.captured(1)) : QString();
+}
+
 void Links::search(const QString &query, const QStringList &sources)
 {
     if (query.trimmed().size() < 3)
         return;
     load(); // the sites links were read from
     QPointer<Links> self(this);
+    const QString owner = ownerOf(query);
     for (const auto &resolver : m_resolvers) {
         const QString source = resolver->id();
-        if (!sources.isEmpty() && !sources.contains(source))
+        if ((!sources.isEmpty() && !sources.contains(source)) || (!owner.isEmpty() && source != owner))
             continue;
         resolver->search(query.trimmed(), [self, query, source](const QVariantList &results) {
             if (self)
@@ -974,6 +986,28 @@ void Links::refreshReviews()
         });
     }
     settle();
+
+    // Jira's issues assigned to the user, likewise
+    auto mine = std::make_shared<Gather>();
+    const auto settleMine = [self, mine] {
+        if (--mine->pending > 0 || !self || self->m_assigned == mine->reviews)
+            return;
+        self->m_assigned = mine->reviews;
+        emit self->assignedChanged();
+    };
+    load(); // the sites links were read from
+    for (const auto &resolver : m_resolvers) {
+        const QString id = resolver->id();
+        if (std::none_of(m_accounts->all().cbegin(), m_accounts->all().cend(),
+                         [&id](const Account &a) { return a.provider == id; }))
+            continue;
+        ++mine->pending;
+        resolver->assigned([mine, settleMine](const QVariantList &found) {
+            mine->reviews += found;
+            settleMine();
+        });
+    }
+    settleMine();
 }
 
 QStringList Links::atlassianSites() const

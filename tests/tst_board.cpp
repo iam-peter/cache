@@ -1151,6 +1151,36 @@ private slots:
         QCOMPARE(int(board.canUndo()), undoable);
     }
 
+    void linkCardsInSectionsByGroup()
+    {
+        BoardModel board;
+        board.load(project("linkgroups"));
+        const QStringList urls{QStringLiteral("https://example.org/1"), QStringLiteral("https://example.org/2"),
+                               QStringLiteral("https://example.org/3")};
+        const QStringList ids = board.addLinkCards(urls, 0, 0, -1,
+                                                   {QStringLiteral("To Do"), QStringLiteral("In Progress"), QStringLiteral("To Do")});
+        QCOMPARE(ids.size(), 3);
+        QCOMPARE(board.rowCount(), 5); // two sections
+        const auto item = [&](const QString &id) { return board.getById(id); };
+        // Each card in the section of its group, titled by it, the first
+        // group's on the left
+        const QString todo = item(ids.at(0)).value("section").toString();
+        const QString doing = item(ids.at(1)).value("section").toString();
+        QCOMPARE(item(todo).value("text").toString(), QStringLiteral("To Do"));
+        QCOMPARE(item(doing).value("text").toString(), QStringLiteral("In Progress"));
+        QCOMPARE(item(ids.at(2)).value("section").toString(), todo);
+        QVERIFY(item(todo).value("x").toDouble() < item(doing).value("x").toDouble());
+        QCOMPARE(item(ids.at(2)).value("y").toDouble(), item(ids.at(0)).value("y").toDouble() + 224);
+        // The section follows its column as the cards fit
+        const double foot = item(todo).value("y").toDouble() + item(todo).value("h").toDouble();
+        board.fitHeight(ids.at(0), 150);
+        QCOMPARE(item(ids.at(2)).value("y").toDouble(), item(ids.at(0)).value("y").toDouble() + 174);
+        QCOMPARE(item(todo).value("y").toDouble() + item(todo).value("h").toDouble(), foot - 50);
+        // One undo takes all of it
+        board.undo();
+        QCOMPARE(board.rowCount(), 0);
+    }
+
     void boardPreviews()
     {
         // Another project next to this one, with a note and a section

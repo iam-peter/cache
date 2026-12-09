@@ -409,6 +409,50 @@ Item {
         setSelection(ids)
         return Board.indexOf(ids[0])
     }
+    // Several link cards in the middle of the view, or nearby where nothing
+    // lies: in sections by `groups` (a status for each) if given, else in
+    // a column or columns of six; selected, and brought into view
+    function addLinkCardsHere(urls, groups) {
+        if (urls.length === 0)
+            return
+        const c = centerWorld()
+        const ids = Board.addLinkCards(urls, c.x, c.y, -1, groups || [])
+        if (ids.length === 0)
+            return
+        setSelection(ids)
+        const b = Board.boundsOf(ids)
+        const from = toWorld(0, 0), to = toWorld(view.width, view.height)
+        if (b.x < from.x || b.y < from.y || b.x + b.width > to.x || b.y + b.height > to.y)
+            centerOn(b.x, b.y - 40, b.width, b.height + 40, view.zoom)
+        toast.show(ids.length === 1 ? qsTr("Added 1 card") : qsTr("Added %1 cards").arg(ids.length))
+    }
+    // The link cards on the board, by the issue key of their address
+    // ("IDS5-1341"), or by the address itself: their ids
+    function linkCardIds() {
+        const found = {}
+        for (let row = 0; row < Board.count; ++row) {
+            const it = Board.get(row)
+            if (it.type !== "link" || it.text === "")
+                continue
+            found[it.text] = it.id
+            const key = Links.issueKey(it.text)
+            if (key !== "")
+                found[key] = it.id
+        }
+        return found
+    }
+    // The card of `url` in `ids` (as linkCardIds() gives them), or ""
+    function cardIn(ids, url) {
+        const key = Links.issueKey(url)
+        return (key !== "" ? ids[key] : undefined) || ids[url] || ""
+    }
+    // Whether several cards go into sections by their status
+    property bool groupByStatus: false
+    Settings {
+        category: "linkCards"
+        property alias groupByStatus: view.groupByStatus
+    }
+
     // A card of another project of the workspace, by its folder's name
     function addBoardCard(project) {
         const c = centerWorld()

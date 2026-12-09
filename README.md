@@ -306,6 +306,19 @@ request; the [website](pages/) is published from `pages/` by the
   and sections only (also `#commands`, `#cards`, `#projects`, `#jira`,
   `#confluence`, `#gitlab`, `#github`, `#gerrit`). Typing `#` offers them;
   Tab or Enter takes one.
+- **Your Jira issues on the board**: `jira:mine` in the command palette
+  lists the open issues assigned to you (also `jira:sprint` for those in
+  open sprints, `jira:recent` for those changed in the last two weeks,
+  `jira:reported`, `jira:watching`), up to 50 a site; `jira:` followed by
+  JQL finds any, and says why Jira refused a query. Each has a command
+  of its own. Tick results (`Ctrl+Enter`, or their box), across
+  searches, and add them together (`Ctrl+Shift+Enter`, or *Add*); with
+  none ticked, *Add all* takes every one listed. They go where nothing
+  lies, in columns, or with *In sections by status* in a section for
+  each status, which shrinks and grows with its cards. Issues on the
+  board already are marked, and Enter goes to their card. The Tasks tab
+  lists them too, under *Assigned to me*, with a button that adds those
+  not on the board.
 - **Boards in boards**: a card of another project (from the command
   palette: type its name, then *Add a card of …*) shows its canvas in
   miniature, with its notes' titles; double-click it to open that project.

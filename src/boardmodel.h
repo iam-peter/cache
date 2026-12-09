@@ -283,11 +283,15 @@ public:
     // Link cards for `urls`, one undo step; returns their ids. Below link
     // card `belowRow` (as wide), continuing its column, or else around
     // (cx, cy) where nothing lies: in a column, or for many in columns of
-    // six, read downwards
-    Q_INVOKABLE QStringList addLinkCards(const QStringList &urls, double cx, double cy, int belowRow = -1);
+    // six, read downwards. With `groups` (one for each address: a status,
+    // say), a section for each, titled by it, side by side in the order
+    // they first come, each holding a column of its cards.
+    Q_INVOKABLE QStringList addLinkCards(const QStringList &urls, double cx, double cy, int belowRow = -1,
+                                         const QStringList &groups = {});
     // Item `id` (a link card that fits what it shows) made `h` tall, and
     // what is stacked under it (each lying at most a gap below the one
-    // above, side by side with it) moved along, so it keeps its gaps. No
+    // above, side by side with it) moved along, so it keeps its gaps; the
+    // sections it lies in that end just below that column follow it. No
     // undo step of its own: it settles what the last one did.
     Q_INVOKABLE void fitHeight(const QString &id, double h);
 

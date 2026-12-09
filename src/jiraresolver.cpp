@@ -135,25 +135,69 @@ LinkInfo JiraResolver::infoOf(const QString &key, const QJsonObject &issue)
     return info;
 }
 
+QString JiraResolver::jqlFor(const QString &query)
+{
+    static const QHash<QString, QString> named{
+        {QStringLiteral("jira:mine"),
+         QStringLiteral("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC")},
+        {QStringLiteral("jira:sprint"),
+         QStringLiteral("assignee = currentUser() AND sprint in openSprints() ORDER BY status, updated DESC")},
+        {QStringLiteral("jira:reported"),
+         QStringLiteral("reporter = currentUser() AND statusCategory != Done ORDER BY updated DESC")},
+        {QStringLiteral("jira:watching"),
+         QStringLiteral("watcher = currentUser() AND statusCategory != Done ORDER BY updated DESC")},
+        {QStringLiteral("jira:recent"),
+         QStringLiteral("assignee = currentUser() AND updated >= -14d ORDER BY updated DESC")}};
+    const QString q = query.trimmed();
+    if (named.contains(q))
+        return named.value(q);
+    if (q.startsWith(QLatin1String("jira:")))
+        return q.mid(5).trimmed();
+    return {};
+}
+
 void JiraResolver::search(const QString &query, const Results &done)
+{
+    // "jira:mine" and the like, or JQL of the user's own: as many as a
+    // board takes, and why Jira refused a query
+    const QString own = jqlFor(query);
+    if (!own.isEmpty()) {
+        find(own, {}, 50, true, done);
+        return;
+    }
+    QString text = query;
+    text.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    static const QRegularExpression keyLike(QStringLiteral(R"(^[A-Za-z][A-Za-z0-9_]*-\d+$)"));
+    const QString key = keyLike.match(query).hasMatch() ? query.toUpper() : QString();
+    find(QStringLiteral("text ~ \"%1\" ORDER BY updated DESC").arg(text), key, 8, false, done);
+}
+
+void JiraResolver::assigned(const Results &done)
+{
+    find(jqlFor(QStringLiteral("jira:mine")), {}, 50, false, done);
+}
+
+void JiraResolver::find(const QString &jql, const QString &key, int most, bool errors, const Results &done)
 {
     struct Search {
         QVariantList results;
+        QStringList errors;
         int pending = 0;
         Results done;
     };
     auto search = std::make_shared<Search>();
     search->done = done;
     const auto settle = [search] {
-        if (--search->pending == 0)
-            search->done(search->results);
+        if (--search->pending > 0)
+            return;
+        // Why nothing came, when nothing did
+        if (search->results.isEmpty()) {
+            for (const QString &error : std::as_const(search->errors))
+                search->results << QVariantMap{{QStringLiteral("title"), error}, {QStringLiteral("error"), true}};
+        }
+        search->done(search->results);
     };
-    QString text = query;
-    text.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
-    const QString jql = QStringLiteral("text ~ \"%1\" ORDER BY updated DESC").arg(text);
-    static const QRegularExpression keyLike(QStringLiteral(R"(^[A-Za-z][A-Za-z0-9_]*-\d+$)"));
-    const QString key = keyLike.match(query).hasMatch() ? query.toUpper() : QString();
-    const QStringList fields = {QStringLiteral("summary"), QStringLiteral("status")};
+    const QString fields = QStringLiteral("summary,status,issuetype,priority");
 
     search->pending = 1; // until all are asked
     for (const QString &site : m_links->atlassianSites()) {
@@ -166,24 +210,34 @@ void JiraResolver::search(const QString &query, const Results &done)
         const QString path = (Links::atlassianSite(host) ? QStringLiteral("/rest/api/3/search/jql?jql=")
                                                          : QStringLiteral("/rest/api/2/search?jql="))
                              + QString::fromUtf8(QUrl::toPercentEncoding(jql))
-                             + QStringLiteral("&maxResults=8&fields=summary,status");
+                             + QStringLiteral("&maxResults=%1&fields=%2").arg(most).arg(fields);
         const auto add = [search, host](const QJsonObject &issue) {
             const QString k = issue.value(QLatin1String("key")).toString();
+            const QString url = QStringLiteral("https://%1/browse/%2").arg(host, k);
             for (const QVariant &r : std::as_const(search->results)) {
-                if (r.toMap().value(QStringLiteral("key")) == k)
+                if (r.toMap().value(QStringLiteral("url")) == url)
                     return;
             }
             const LinkInfo info = infoOf(k, issue);
+            const QJsonObject f = issue.value(QLatin1String("fields")).toObject();
+            QStringList detail{k};
+            const QString type = nameOf(f.value(QLatin1String("issuetype")));
+            if (!type.isEmpty())
+                detail << type;
+            detail << host;
             search->results << QVariantMap{{QStringLiteral("title"), info.summary},
                                            {QStringLiteral("key"), k},
-                                           {QStringLiteral("detail"), QStringLiteral("%1 · %2").arg(k, host)},
+                                           {QStringLiteral("detail"), detail.join(QStringLiteral(" · "))},
                                            {QStringLiteral("status"), info.status},
                                            {QStringLiteral("tone"), info.tone},
-                                           {QStringLiteral("url"), QStringLiteral("https://%1/browse/%2").arg(host, k)}};
+                                           {QStringLiteral("type"), type},
+                                           {QStringLiteral("priority"), nameOf(f.value(QLatin1String("priority")))},
+                                           {QStringLiteral("url"), url}};
         };
         search->pending += key.isEmpty() ? 1 : 2;
         Links *links = m_links;
-        links->accounts()->token(account, [links, account, host, path, key, add, settle](const QByteArray &token) {
+        links->accounts()->token(account, [links, account, host, path, key, fields, errors, search, add,
+                                           settle](const QByteArray &token) {
             if (token.isEmpty()) {
                 settle();
                 if (!key.isEmpty())
@@ -192,17 +246,20 @@ void JiraResolver::search(const QString &query, const Results &done)
             }
             if (!key.isEmpty()) {
                 links->request(host, account, token,
-                               QStringLiteral("/rest/api/2/issue/%1?fields=summary,status").arg(key),
+                               QStringLiteral("/rest/api/2/issue/%1?fields=%2").arg(key, fields),
                                [add, settle](int status, const QJsonObject &json, const QString &) {
                                    if (status == 200)
                                        add(json);
                                    settle();
                                });
             }
-            links->request(host, account, token, path, [add, settle](int status, const QJsonObject &json, const QString &) {
+            links->request(host, account, token, path,
+                           [add, settle, errors, search, host](int status, const QJsonObject &json, const QString &error) {
                 if (status == 200) {
                     for (const QJsonValue &issue : json.value(QLatin1String("issues")).toArray())
                         add(issue.toObject());
+                } else if (errors) {
+                    search->errors << QStringLiteral("%1: %2").arg(host, error);
                 }
                 settle();
             });

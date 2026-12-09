@@ -173,6 +173,9 @@ public:
     // What waits for the user's review there (merge and pull requests),
     // for the Tasks tab
     virtual void reviews(const Results &done) { done({}); }
+    // The user's own open issues there (Jira's assigned to them), for the
+    // Tasks tab
+    virtual void assigned(const Results &done) { done({}); }
     // What it keeps besides answers to links (lists to search): forgotten,
     // so it is read anew when next needed
     virtual void forget() {}
@@ -208,6 +211,9 @@ class Links : public QObject
     // user's review, for the Tasks tab: [{title, detail, url, status,
     // tone}]; see refreshReviews()
     Q_PROPERTY(QVariantList reviews READ reviews NOTIFY reviewsChanged)
+    // The open Jira issues assigned to the user, for the Tasks tab: rows
+    // as search() gives them; see refreshReviews()
+    Q_PROPERTY(QVariantList assigned READ assigned NOTIFY assignedChanged)
 
 public:
     explicit Links(QObject *parent = nullptr);
@@ -267,10 +273,16 @@ public:
     std::optional<std::pair<Account, QString>> accountFor(const QString &provider, const QUrl &url) const;
     // Searches every service with an account for `query` (three letters or
     // more); each answers with found(), its source being the resolver's id
-    // Only those of `sources` (their ids: jira, figma…) when given
+    // Only those of `sources` (their ids: jira, figma…) when given. A
+    // query one service owns ("jira:mine", "mr:review"…) asks it alone.
     Q_INVOKABLE void search(const QString &query, const QStringList &sources = {});
+    // The service that owns `query` by its prefix ("jira:…" Jira's, "mr:…"
+    // GitLab's, "pr:…" GitHub's, "gerrit:…" Gerrit's); empty if none
+    Q_INVOKABLE static QString ownerOf(const QString &query);
     QVariantList reviews() const { return m_reviews; }
-    // Asks GitLab and GitHub again what waits for the user's review
+    QVariantList assigned() const { return m_assigned; }
+    // Asks GitLab, GitHub and Gerrit again what waits for the user's
+    // review, and Jira what is assigned to them
     Q_INVOKABLE void refreshReviews();
     // Everything read anew: each link when next shown (what was read shows
     // till then), the services' search lists, what waits for review
@@ -326,6 +338,7 @@ signals:
     void accountAdded(bool ok, const QString &message);
     void found(const QString &query, const QString &source, const QVariantList &results);
     void reviewsChanged();
+    void assignedChanged();
     // The changes an issue led to: rows as search() gives them
     void relatedFound(const QString &url, const QString &key, const QVariantList &results);
 
@@ -365,6 +378,7 @@ private:
     QHash<QString, QString> m_moved;  // host -> its Atlassian site ("" for none)
     QSet<QString> m_discovering;
     QVariantList m_reviews;
+    QVariantList m_assigned;
     QString m_imageFolder;
     QSet<QString> m_downloading; // pictures being fetched, by their address
     QSet<QString> m_sharpening;  // entries a sharper picture is asked for

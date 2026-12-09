@@ -1406,7 +1406,8 @@ QPointF BoardModel::freeSpot(double x, double y, double w, double h, const QStri
     return along(x, y, true);
 }
 
-QStringList BoardModel::addLinkCards(const QStringList &urls, double cx, double cy, int belowRow)
+QStringList BoardModel::addLinkCards(const QStringList &urls, double cx, double cy, int belowRow,
+                                     const QStringList &groups)
 {
     if (m_projectPath.isEmpty() || urls.isEmpty())
         return {};
@@ -1414,9 +1415,45 @@ QStringList BoardModel::addLinkCards(const QStringList &urls, double cx, double 
     constexpr double kHeight = 200;
     const bool below = valid(belowRow) && m_items.at(belowRow).type == QLatin1String("link");
     const double w = below ? m_items.at(belowRow).w : 320;
-    // Where each goes
+    // Where each goes, and the sections of the groups
     QList<QPointF> spots;
-    if (below) {
+    struct Group {
+        QString title;
+        QList<qsizetype> members;
+    };
+    QList<Group> sections;
+    QList<QRectF> sectionAreas;
+    if (!below && groups.size() == urls.size()) {
+        // A section a group, side by side, in the order they first come; a
+        // column of cards in each
+        for (qsizetype i = 0; i < urls.size(); ++i) {
+            auto group = std::find_if(sections.begin(), sections.end(),
+                                      [&](const Group &g) { return g.title == groups.at(i); });
+            if (group == sections.end()) {
+                sections.append({groups.at(i), {}});
+                group = sections.end() - 1;
+            }
+            group->members << i;
+        }
+        constexpr double kTitle = 40; // a section's title sits above it
+        constexpr double kBetween = 48;
+        qsizetype tallest = 0;
+        for (const Group &g : std::as_const(sections))
+            tallest = std::max(tallest, g.members.size());
+        const double sw = w + 2 * kGap;
+        const double bw = sections.size() * sw + (sections.size() - 1) * kBetween;
+        const double bh = kTitle + 2 * kGap + tallest * kHeight + (tallest - 1) * kGap;
+        const QPointF at = freeSpot(std::round(cx - bw / 2), std::round(cy - bh / 2), bw, bh, {}, kGap)
+                           + QPointF(0, kTitle);
+        spots.resize(urls.size());
+        for (qsizetype g = 0; g < sections.size(); ++g) {
+            const QList<qsizetype> &members = sections.at(g).members;
+            const QPointF corner = at + QPointF(g * (sw + kBetween), 0);
+            sectionAreas << QRectF(corner, QSizeF(sw, 2 * kGap + members.size() * kHeight + (members.size() - 1) * kGap));
+            for (qsizetype m = 0; m < members.size(); ++m)
+                spots[members.at(m)] = corner + QPointF(kGap, kGap + m * (kHeight + kGap));
+        }
+    } else if (below) {
         // Down its column, past what is in the way
         const BoardItem &from = m_items.at(belowRow);
         QPointF at(from.x, from.y + from.h + kGap);
@@ -1437,6 +1474,19 @@ QStringList BoardModel::addLinkCards(const QStringList &urls, double cx, double 
             spots << at + QPointF((i / rows) * (w + kGap), (i % rows) * (kHeight + kGap));
     }
     pushUndo();
+    for (qsizetype g = 0; g < sectionAreas.size(); ++g) {
+        BoardItem section;
+        section.id = newId();
+        section.type = QStringLiteral("section");
+        const QRectF area = sectionAreas.at(g);
+        section.x = std::round(area.x());
+        section.y = std::round(area.y());
+        section.w = std::round(area.width());
+        section.h = std::round(area.height());
+        section.text = sections.at(g).title;
+        section.z = bottomZ() - 1; // under the rest, as a new section goes
+        appendItem(section);
+    }
     QStringList ids;
     for (qsizetype i = 0; i < urls.size(); ++i) {
         BoardItem it;
@@ -1485,11 +1535,43 @@ void BoardModel::fitHeight(const QString &id, double h)
             }
         }
     }
+    // The sections it lies wholly in that end no more than that below the
+    // column: they follow it, as far as the rest of what they hold lets
+    double columnBottom = m_items.at(row).y + m_items.at(row).h;
+    for (int i : std::as_const(stacked))
+        columnBottom = std::max(columnBottom, m_items.at(i).y + m_items.at(i).h);
+    const QRectF card(m_items.at(row).x, m_items.at(row).y, m_items.at(row).w, m_items.at(row).h);
+    QList<std::pair<int, double>> sections; // row, new height
+    for (int i = 0; i < m_items.size(); ++i) {
+        const BoardItem &s = m_items.at(i);
+        if (!isSection(s) || s.collapsed || s.locked)
+            continue;
+        const QRectF area(s.x, s.y, s.w, s.h);
+        const double pad = area.bottom() - columnBottom;
+        if (!area.contains(card) || pad < 0 || pad > kStacked)
+            continue;
+        double bottom = columnBottom + delta;
+        for (int j = 0; j < m_items.size(); ++j) {
+            const BoardItem &it = m_items.at(j);
+            if (j == row || stacked.contains(j) || isSection(it) || m_hidden.contains(it.id))
+                continue;
+            if (area.contains(QRectF(it.x, it.y, it.w, it.h)))
+                bottom = std::max(bottom, it.y + it.h);
+        }
+        sections.append({i, std::round(bottom + pad - s.y)});
+    }
+
     m_items[row].h = h;
     emitRow(row, kGeometryRoles);
     for (int i : std::as_const(stacked)) {
         m_items[i].y += delta;
         emitRow(i, kGeometryRoles);
+    }
+    for (const auto &[i, sh] : std::as_const(sections)) {
+        if (std::abs(m_items.at(i).h - sh) >= 0.5) {
+            m_items[i].h = sh;
+            emitRow(i, kGeometryRoles);
+        }
     }
     updateDerived();
     markDirty();

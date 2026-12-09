@@ -54,6 +54,9 @@ public:
                             "version":{"when":"2026-11-10T09:30:00.000Z","by":{"displayName":"Grace Hopper"}},
                             "history":{"createdBy":{"displayName":"Ada Lovelace"}}})";
                         body = request.startsWith("GET /rest/api/content?") ? "{\"results\":[" + page + "]}" : page;
+                    } else if (request.startsWith("GET /rest/api/2/search?jql=nonsense")) {
+                        status = "400 Bad Request";
+                        body = R"({"errorMessages":["Error in the JQL Query: 'nonsense' isn't a field."]})";
                     } else if (request.startsWith("GET /rest/api/2/search?jql=")) {
                         body = R"({"issues":[{"key":"IDS5-7","fields":{"summary":"Fix the crash on resize",
                             "status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}}}}]})";
@@ -1122,6 +1125,45 @@ private slots:
         links.search(QStringLiteral("ids5-7"));
         QTRY_VERIFY(found.contains("jira"));
         QCOMPARE(found.value("jira").size(), 1); // once, though asked twice
+
+        // The user's own issues: Jira alone is asked, with its JQL, for as
+        // many as a board takes
+        found.clear();
+        server.requests.clear();
+        links.search(QStringLiteral("jira:mine"));
+        QTRY_VERIFY(found.contains("jira"));
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.value("jira").first().toMap().value("key").toString(), QStringLiteral("IDS5-7"));
+        const QByteArray asked = QByteArray::fromPercentEncoding(server.requests.last());
+        QVERIFY(asked.contains("assignee = currentUser() AND statusCategory != Done"));
+        QVERIFY(asked.contains("maxResults=50"));
+        // JQL of the user's own, and why Jira refused it
+        found.clear();
+        links.search(QStringLiteral("jira: nonsense = 1"));
+        QTRY_VERIFY(found.contains("jira"));
+        QVERIFY(found.value("jira").first().toMap().value("error").toBool());
+        QVERIFY(found.value("jira").first().toMap().value("title").toString().contains(QStringLiteral("isn't a field")));
+        // Assigned to the user, for the Tasks tab
+        QSignalSpy assigned(&links, &Links::assignedChanged);
+        links.refreshReviews();
+        QTRY_COMPARE(assigned.count(), 1);
+        QCOMPARE(links.assigned().first().toMap().value("url").toString(),
+                 QStringLiteral("https://%1/browse/IDS5-7").arg(server.host()));
+    }
+
+    void queriesOwnedByAService()
+    {
+        QCOMPARE(Links::ownerOf(QStringLiteral("jira:mine")), QStringLiteral("jira"));
+        QCOMPARE(Links::ownerOf(QStringLiteral("jira: project = IDS5")), QStringLiteral("jira"));
+        QCOMPARE(Links::ownerOf(QStringLiteral("mr:review")), QStringLiteral("gitlab"));
+        QCOMPARE(Links::ownerOf(QStringLiteral("pr:mine")), QStringLiteral("github"));
+        QCOMPARE(Links::ownerOf(QStringLiteral("gerrit:mine")), QStringLiteral("gerrit"));
+        QCOMPARE(Links::ownerOf(QStringLiteral("jira:")), QString());
+        QCOMPARE(Links::ownerOf(QStringLiteral("re: gradients")), QString());
+        QCOMPARE(Links::ownerOf(QStringLiteral("gradient")), QString());
+        QVERIFY(JiraResolver::jqlFor(QStringLiteral("jira:sprint")).contains(QStringLiteral("openSprints()")));
+        QCOMPARE(JiraResolver::jqlFor(QStringLiteral("jira: project = IDS5")), QStringLiteral("project = IDS5"));
+        QCOMPARE(JiraResolver::jqlFor(QStringLiteral("gradient")), QString());
     }
 
     void gitlabLinks()

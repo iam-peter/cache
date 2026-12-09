@@ -220,11 +220,23 @@ Pane {
                 if (!visible)
                     return []
                 Search.revision
+                Board.count // which issues are on the board
                 const all = Search.tasks()
                 const reviews = Links.reviews
-                if (all.length === 0 && reviews.length === 0)
+                const assigned = Links.assigned
+                if (all.length === 0 && reviews.length === 0 && assigned.length === 0)
                     return []
                 const rows = []
+                // Jira's issues assigned to the user, first, by status
+                if (assigned.length > 0) {
+                    const cards = sidebar.canvas.linkCardIds()
+                    const issues = assigned.slice().sort((a, b) => (a.status || "").localeCompare(b.status || ""))
+                                           .map(r => Object.assign({ issue: true, card: sidebar.canvas.cardIn(cards, r.url) }, r))
+                    rows.push({ section: "assigned", count: issues.length,
+                                missing: issues.filter(r => !r.card) })
+                    for (const r of issues)
+                        rows.push(r)
+                }
                 // GitLab's merge requests waiting for the user's review, first
                 if (reviews.length > 0) {
                     rows.push({ section: "review", count: reviews.length })
@@ -256,7 +268,7 @@ Pane {
                 required property var modelData
                 width: ListView.view.width
                 sourceComponent: modelData.section ? taskSection : modelData.header ? taskHeader
-                               : modelData.review ? reviewRow : taskRow
+                               : modelData.review || modelData.issue ? reviewRow : taskRow
                 // "Open" and "Done (12)", which folds
                 Component {
                     id: taskSection
@@ -278,9 +290,26 @@ Pane {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: entry.modelData.section === "done" ? qsTr("Done (%1)").arg(entry.modelData.count)
                                     : entry.modelData.section === "review" ? qsTr("To review (%1)").arg(entry.modelData.count)
+                                    : entry.modelData.section === "assigned" ? qsTr("Assigned to me (%1)").arg(entry.modelData.count)
                                                                            : qsTr("Open (%1)").arg(entry.modelData.count)
                                 font.weight: Styles.Primitives.fontWeight.semiBold
                                 color: Theme.text
+                            }
+                            // The issues not on the board yet, all at once
+                            Button {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: entry.modelData.section === "assigned" && (entry.modelData.missing || []).length > 0
+                                flat: true
+                                height: 22
+                                topPadding: 0
+                                bottomPadding: 0
+                                font.pixelSize: Styles.Primitives.fontSize.small
+                                text: qsTr("Add %1 to the canvas").arg((entry.modelData.missing || []).length)
+                                onClicked: {
+                                    const missing = entry.modelData.missing
+                                    sidebar.canvas.addLinkCardsHere(missing.map(r => r.url),
+                                        sidebar.canvas.groupByStatus ? missing.map(r => r.status || qsTr("No status")) : [])
+                                }
                             }
                         }
                     }
@@ -297,17 +326,18 @@ Pane {
                         color: Theme.textMuted
                     }
                 }
-                // A merge request to review: opens in the browser; + puts
-                // it on the canvas
+                // A merge request to review or an issue: opens in the
+                // browser, or goes to its card; + puts it on the canvas
                 Component {
                     id: reviewRow
                     ItemDelegate {
                         leftPadding: Styles.Primitives.spacing.sp100
-                        onClicked: Qt.openUrlExternally(entry.modelData.url)
+                        onClicked: entry.modelData.card ? sidebar.canvas.focusItem(entry.modelData.card)
+                                                        : Qt.openUrlExternally(entry.modelData.url)
                         contentItem: RowLayout {
                             spacing: Styles.Primitives.spacing.sp075
                             Icon {
-                                name: "git-pull-request"
+                                name: entry.modelData.issue ? "square-check" : "git-pull-request"
                                 size: 14
                                 color: Theme.toneColor(entry.modelData.tone)
                             }
@@ -322,20 +352,24 @@ Pane {
                                 }
                                 Label {
                                     width: parent.width
-                                    text: entry.modelData.detail
+                                    // An issue: its status, then key and type
+                                    text: (entry.modelData.issue && entry.modelData.status
+                                           ? entry.modelData.status + " · " : "") + entry.modelData.detail
                                     elide: Text.ElideRight
                                     font.pixelSize: Styles.Primitives.fontSize.small
                                     color: Theme.textMuted
                                 }
                             }
                             IconButton {
-                                iconName: "plus"
+                                iconName: entry.modelData.card ? "check" : "plus"
                                 Layout.preferredWidth: 22
                                 Layout.preferredHeight: 22
                                 ToolTip.visible: hovered
                                 ToolTip.delay: 500
-                                ToolTip.text: qsTr("Put it on the canvas")
-                                onClicked: sidebar.canvas.addLinkCard(entry.modelData.url)
+                                ToolTip.text: entry.modelData.card ? qsTr("On the canvas: go to its card")
+                                                                   : qsTr("Put it on the canvas")
+                                onClicked: entry.modelData.card ? sidebar.canvas.focusItem(entry.modelData.card)
+                                                                : sidebar.canvas.addLinkCard(entry.modelData.url)
                             }
                         }
                     }
