@@ -288,6 +288,71 @@ QString linkTags(const QString &markdown)
     return lines.join(QLatin1Char('\n'));
 }
 
+QList<MathSpan> mathSpans(const QString &line)
+{
+    QList<MathSpan> spans;
+    if (!line.contains(QLatin1Char('$')))
+        return spans;
+    const qsizetype n = line.size();
+    qsizetype i = 0;
+    while (i < n) {
+        const QChar c = line.at(i);
+        if (c == QLatin1Char('\\')) { // \$ and the like
+            i += 2;
+            continue;
+        }
+        if (c == QLatin1Char('`')) { // code: to its end
+            qsizetype ticks = 0;
+            while (i + ticks < n && line.at(i + ticks) == QLatin1Char('`'))
+                ++ticks;
+            const qsizetype close = line.indexOf(QString(ticks, QLatin1Char('`')), i + ticks);
+            i = close < 0 ? i + ticks : close + ticks;
+            continue;
+        }
+        if (c != QLatin1Char('$')) {
+            ++i;
+            continue;
+        }
+        const bool display = i + 1 < n && line.at(i + 1) == QLatin1Char('$');
+        const qsizetype open = display ? 2 : 1;
+        const qsizetype from = i + open;
+        if (from >= n || line.at(from).isSpace() || line.at(from) == QLatin1Char('$')) {
+            i += open;
+            continue;
+        }
+        // Its closing $ (or $$)
+        qsizetype j = from;
+        qsizetype found = -1;
+        while (j < n) {
+            if (line.at(j) == QLatin1Char('\\')) {
+                j += 2;
+                continue;
+            }
+            if (line.at(j) == QLatin1Char('$')) {
+                if (display) {
+                    if (j + 1 < n && line.at(j + 1) == QLatin1Char('$')) {
+                        found = j;
+                        break;
+                    }
+                } else if (!line.at(j - 1).isSpace() && !(j + 1 < n && line.at(j + 1).isDigit())) {
+                    found = j;
+                    break;
+                } else {
+                    break; // "$5 and $10": an amount, not a formula
+                }
+            }
+            ++j;
+        }
+        if (found < 0) {
+            i = from;
+            continue;
+        }
+        spans.append({i, found + open - i, line.mid(from, found - from), display});
+        i = found + open;
+    }
+    return spans;
+}
+
 QDate dueDate(const QString &text)
 {
     const QRegularExpressionMatch m = kDue.match(text);

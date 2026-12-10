@@ -66,6 +66,18 @@ QDate dueDate(const QString &text);
 // The text without its due date, for showing it apart
 QString withoutDueDate(const QString &text);
 
+// Formulas in a line of prose: $x^2$, and $$x^2$$ shown large. Not in
+// `code`, nor \$ or amounts ("$5 and $10"): the opening $ is followed by
+// something other than a space, the closing one follows something other
+// than a space and no digit comes after it.
+struct MathSpan {
+    qsizetype start = 0;  // of the opening $
+    qsizetype length = 0; // with the $s
+    QString tex;
+    bool display = false; // $$...$$
+};
+QList<MathSpan> mathSpans(const QString &line);
+
 // ```language ... ``` blocks
 struct Fence {
     int startLine = 0; // the opening ``` line

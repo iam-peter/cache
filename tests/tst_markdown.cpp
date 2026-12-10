@@ -78,6 +78,23 @@ private slots:
         QVERIFY(!tasks.at(1).due.isValid());
     }
 
+    void mathSpans()
+    {
+        const auto texts = [](const QString &line) {
+            QStringList out;
+            for (const Markdown::MathSpan &s : Markdown::mathSpans(line))
+                out << (s.display ? QStringLiteral("D:") : QString()) + s.tex;
+            return out;
+        };
+        QCOMPARE(texts(QStringLiteral("so $x^2$ and $$\\sum_i i$$.")), (QStringList{"x^2", "D:\\sum_i i"}));
+        QCOMPARE(texts(QStringLiteral("costs $5 and $10")), QStringList());
+        QCOMPARE(texts(QStringLiteral("`$x$` and \\$y\\$ and $ z$")), QStringList());
+        QCOMPARE(texts(QStringLiteral("$a$, $b$")), (QStringList{"a", "b"}));
+        const QList<Markdown::MathSpan> spans = Markdown::mathSpans(QStringLiteral("ab $c$ d"));
+        QCOMPARE(spans.first().start, 3);
+        QCOMPARE(spans.first().length, 3);
+    }
+
     void tasks()
     {
         const QString md = QStringLiteral("# List\n- [ ] one\n  - [x] two\n1. [ ] three\n```\n- [ ] in code\n```\n* [X] four");

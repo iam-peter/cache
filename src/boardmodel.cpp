@@ -2,6 +2,7 @@
 
 #include "highlight.h"
 #include "markdown.h"
+#include "mathrender.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -22,6 +23,9 @@
 #include <QMimeData>
 #include <QPointer>
 #include <QSaveFile>
+#include <QStandardPaths>
+#include <QSvgGenerator>
+#include <QPainter>
 #include <QSet>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -1373,6 +1377,22 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
     }
     source.replace(kVideoImage, QStringLiteral("[▶ \\1](\\2)"));
 
+    // $formulas$: a mark of their own here, a picture once the Markdown is
+    // read (it would take their _ and * for emphasis)
+    QList<Markdown::MathSpan> formulas;
+    if (source.contains(QLatin1Char('$'))) {
+        QStringList lines = source.split(QLatin1Char('\n'));
+        for (QString &line : lines) {
+            const QList<Markdown::MathSpan> spans = Markdown::mathSpans(line);
+            for (auto span = spans.crbegin(); span != spans.crend(); ++span) {
+                line.replace(span->start, span->length,
+                             QChar(0xE000) + QString::number(formulas.size() + (spans.crend() - span) - 1) + QChar(0xE001));
+            }
+            formulas += spans;
+        }
+        source = lines.join(QLatin1Char('\n'));
+    }
+
     QTextDocument doc;
     QFont font = QGuiApplication::font();
     font.setPixelSize(pixelSize);
@@ -1422,6 +1442,27 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
         cursor.insertText(done ? QStringLiteral("☑") : QStringLiteral("☐"), box);
         cursor.insertText(QStringLiteral(" "), QTextCharFormat());
         ++task;
+    }
+
+    if (!formulas.isEmpty()) {
+        static const QRegularExpression mark(QStringLiteral("\uE000(\\d+)\uE001"));
+        for (QTextCursor found = doc.find(mark); !found.isNull(); found = doc.find(mark, found)) {
+            const int n = found.selectedText().mid(1).chopped(1).toInt();
+            if (n < 0 || n >= formulas.size())
+                continue;
+            const InlineMath math = inlineMath(formulas.at(n).tex, formulas.at(n).display, colors, pixelSize);
+            if (math.path.isEmpty())
+                continue;
+            QTextImageFormat image;
+            image.setName(QUrl::fromLocalFile(math.path).toString());
+            image.setWidth(math.width);
+            image.setHeight(math.height);
+            image.setProperty(QTextFormat::ImageAltText, formulas.at(n).tex);
+            if (math.middle)
+                image.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+            found.removeSelectedText();
+            found.insertImage(image);
+        }
     }
 
     struct Run {
@@ -1665,6 +1706,177 @@ void BoardModel::decorateDueDates(QTextDocument &doc, const QVariantMap &colors,
     }
 }
 
+// --- Formulas ----------------------------------------------------------------
+
+namespace {
+
+QString renderFolder()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/rendered");
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QColor colorIn(const QVariantMap &colors, const char *key, const QColor &fallback)
+{
+    const QColor c = colors.value(QLatin1String(key)).value<QColor>();
+    return c.isValid() ? c : fallback;
+}
+
+QFont figureFont(int pixelSize)
+{
+    QFont font = QGuiApplication::font();
+    font.setPixelSize(pixelSize);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    return font;
+}
+
+// What a drawing depends on: changes to any of it draw it anew
+QByteArray figureKey(const QString &kind, const QString &source, const QVariantMap &colors, int pixelSize,
+                     const QString &extra = {})
+{
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    hash.addData(QByteArrayLiteral("figures-1\n"));
+    hash.addData(kind.toUtf8() + '\n' + source.toUtf8() + '\n' + extra.toUtf8() + '\n');
+    for (const char *key : {"text", "muted", "link", "toneDue", "toneFailed"})
+        hash.addData(colorIn(colors, key, Qt::black).name(QColor::HexArgb).toLatin1());
+    hash.addData(QGuiApplication::font().family().toUtf8() + QByteArray::number(pixelSize));
+    return hash.result().toHex().left(24);
+}
+
+// Something drawn: its size, and how to draw it
+struct Drawing {
+    QSizeF size;
+    QString error;
+    std::function<void(QPainter &)> paint;
+};
+
+Drawing draw(const QString &kind, const QString &source, const QVariantMap &colors, int pixelSize)
+{
+    Drawing d;
+    const QFont font = figureFont(pixelSize);
+    const QColor text = colorIn(colors, "text", QColor(0x1f, 0x23, 0x28));
+    if (kind == QLatin1String("math")) {
+        auto formula = std::make_shared<MathRender::Formula>(
+            source, MathRender::Style{font, text, colorIn(colors, "toneFailed", QColor(0xcf, 0x22, 0x2e))}, true);
+        const double pad = 2;
+        d.size = formula->size() + QSizeF(2 * pad, 2 * pad);
+        d.error = formula->error();
+        d.paint = [formula, pad](QPainter &p) { formula->paint(&p, pad, pad); };
+        return d;
+    }
+    return d;
+}
+
+} // namespace
+
+QVariantMap BoardModel::figure(const QString &kind, const QString &source, const QVariantMap &colors,
+                               int pixelSize) const
+{
+    const QByteArray key = figureKey(kind, source, colors, pixelSize);
+    const auto cached = m_figures.constFind(key);
+    if (cached != m_figures.cend() && QFileInfo::exists(cached->value(QStringLiteral("path")).toString()))
+        return *cached;
+    const Drawing d = draw(kind, source, colors, pixelSize);
+    QVariantMap result{{QStringLiteral("error"), d.error}};
+    if (d.paint) {
+        const QString path = renderFolder() + QLatin1Char('/') + QString::fromLatin1(key) + QStringLiteral(".svg");
+        if (!QFileInfo::exists(path)) {
+            QByteArray svg;
+            QBuffer buffer(&svg);
+            buffer.open(QIODevice::WriteOnly);
+            QSvgGenerator generator;
+            generator.setOutputDevice(&buffer);
+            generator.setSize(QSize(int(std::ceil(d.size.width())), int(std::ceil(d.size.height()))));
+            generator.setViewBox(QRectF(QPointF(0, 0), d.size));
+            generator.setTitle(kind);
+            {
+                QPainter painter(&generator);
+                painter.setRenderHint(QPainter::Antialiasing);
+                d.paint(painter);
+            }
+            QSaveFile file(path);
+            if (file.open(QIODevice::WriteOnly)) {
+                file.write(svg);
+                file.commit();
+            }
+        }
+        result.insert(QStringLiteral("path"), path);
+        result.insert(QStringLiteral("url"), QUrl::fromLocalFile(path));
+        result.insert(QStringLiteral("width"), d.size.width());
+        result.insert(QStringLiteral("height"), d.size.height());
+    }
+    if (m_figures.size() > 2000)
+        m_figures.clear();
+    m_figures.insert(key, result);
+    return result;
+}
+
+QImage BoardModel::figureImage(const QString &kind, const QString &source, const QVariantMap &colors, int pixelSize,
+                               double scale, QSizeF *size) const
+{
+    const Drawing d = draw(kind, source, colors, pixelSize);
+    if (!d.paint)
+        return {};
+    QImage image(QSize(int(std::ceil(d.size.width() * scale)), int(std::ceil(d.size.height() * scale))),
+                 QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(scale, scale);
+    d.paint(painter);
+    painter.end();
+    if (size)
+        *size = d.size;
+    return image;
+}
+
+BoardModel::InlineMath BoardModel::inlineMath(const QString &tex, bool display, const QVariantMap &colors,
+                                              int pixelSize) const
+{
+    const QByteArray key = figureKey(display ? QStringLiteral("inline-display") : QStringLiteral("inline"), tex,
+                                     colors, pixelSize);
+    const auto cached = m_inlineMath.constFind(key);
+    if (cached != m_inlineMath.cend() && QFileInfo::exists(cached->path))
+        return *cached;
+    const QFont font = figureFont(pixelSize);
+    const MathRender::Formula formula(
+        tex, MathRender::Style{font, colorIn(colors, "text", QColor(0x1f, 0x23, 0x28)),
+                               colorIn(colors, "toneFailed", QColor(0xcf, 0x22, 0x2e))},
+        display);
+    InlineMath math;
+    const double asc = formula.ascent(), desc = formula.descent();
+    // Its baseline on the line's. Standing on the baseline when nothing
+    // hangs below it; else centred as Qt centres a picture on a line (on
+    // a quarter of the x-height), with room made so the baselines meet
+    const double halfX = QFontMetrics(font).xHeight() / 2.0;
+    double top; // where its baseline is, from the picture's top
+    if (desc < 0.5) {
+        math.height = std::ceil(asc + 1);
+        top = math.height - 1;
+    } else {
+        math.middle = true;
+        top = std::max(asc + 1, desc + halfX + 1);
+        math.height = 2 * top - halfX;
+    }
+    math.width = std::ceil(formula.size().width() + 2);
+    const double scale = 4; // sharp when the canvas is zoomed in
+    QImage image(QSize(int(std::ceil(math.width * scale)), int(std::ceil(math.height * scale))),
+                 QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.scale(scale, scale);
+    formula.paint(&painter, 1, top - asc);
+    painter.end();
+    math.path = renderFolder() + QLatin1Char('/') + QString::fromLatin1(key) + QStringLiteral(".png");
+    if (!QFileInfo::exists(math.path))
+        image.save(math.path, "PNG");
+    if (m_inlineMath.size() > 4000)
+        m_inlineMath.clear();
+    m_inlineMath.insert(key, math);
+    return math;
+}
+
 QString BoardModel::dataUri(const QString &path) const
 {
     QImage image(path);
@@ -1688,7 +1900,8 @@ QString BoardModel::dataUri(const QString &path) const
 namespace {
 
 struct Piece {
-    enum Kind { Text, Video, Code, Embed, File } kind = Text;
+    // Figure: a formula (language "math")
+    enum Kind { Text, Video, Code, Embed, File, Figure } kind = Text;
     QString markdown;
     QString target; // video file, or wiki link target
     QString name;
@@ -1715,7 +1928,7 @@ QList<Piece> piecesOf(const QString &markdown, const std::function<QString(const
         if (fence < fences.size() && fences.at(fence).startLine == i) {
             const Markdown::Fence &f = fences.at(fence++);
             flush();
-            Piece code{Piece::Code, f.code};
+            Piece code{f.language == QLatin1String("math") ? Piece::Figure : Piece::Code, f.code};
             code.language = f.language;
             code.line = f.startLine;
             pieces.append(code);
@@ -1723,6 +1936,37 @@ QList<Piece> piecesOf(const QString &markdown, const std::function<QString(const
             continue;
         }
         const QString &line = lines.at(i);
+        // $$ on a line of its own, or starting one: a formula shown large,
+        // up to the line that ends with $$
+        if (line.trimmed().startsWith(QLatin1String("$$"))) {
+            const QString first = line.trimmed().mid(2);
+            QStringList tex;
+            int end = -1;
+            if (first.endsWith(QLatin1String("$$")) && first.size() >= 2) {
+                tex << first.chopped(2);
+                end = i;
+            } else {
+                tex << first;
+                for (int j = i + 1; j < lines.size(); ++j) {
+                    const QString t = lines.at(j).trimmed();
+                    if (t.endsWith(QLatin1String("$$"))) {
+                        tex << t.chopped(2);
+                        end = j;
+                        break;
+                    }
+                    tex << lines.at(j);
+                }
+            }
+            if (end >= 0 && !tex.join(QString()).trimmed().isEmpty()) {
+                flush();
+                Piece math{Piece::Figure, tex.join(QLatin1Char('\n')).trimmed()};
+                math.language = QStringLiteral("math");
+                math.line = i;
+                pieces.append(math);
+                i = end;
+                continue;
+            }
+        }
         const QRegularExpressionMatch media = kMediaLine.match(line);
         if (media.hasMatch()) {
             const QString local = resolve(media.captured(2));
@@ -1984,6 +2228,15 @@ QVariantList BoardModel::renderSegments(const QString &markdown, double maxWidth
                                              + QStringLiteral("</pre>")}});
             break;
         }
+        case Piece::Figure: {
+            const QVariantMap fig = figure(piece.language, piece.markdown, colors, pixelSize);
+            QVariantMap segment = fig;
+            segment.insert(QStringLiteral("kind"), QStringLiteral("figure"));
+            segment.insert(QStringLiteral("figure"), piece.language);
+            segment.insert(QStringLiteral("code"), piece.markdown);
+            segments.append(segment);
+            break;
+        }
         case Piece::File: {
             const QFileInfo fi(piece.target);
             segments.append(QVariantMap{
@@ -2019,7 +2272,8 @@ void BoardModel::setEmbed(int row, int line, bool embedded)
 static QString clipboardHtmlOf(const BoardModel *board, const QString &markdown,
                                const std::function<QString(const QString &, bool)> &render,
                                const std::function<QString(const QString &)> &resolve,
-                               const std::function<bool(const QString &)> &isVideo)
+                               const std::function<bool(const QString &)> &isVideo,
+                               const std::function<QString(const QString &, const QString &)> &figure)
 {
     Q_UNUSED(board)
     QString html;
@@ -2040,6 +2294,9 @@ static QString clipboardHtmlOf(const BoardModel *board, const QString &markdown,
                     + Highlight::toHtml(piece.markdown, language, pasteCodeColors()) + QStringLiteral("</pre>");
             break;
         }
+        case Piece::Figure:
+            html += figure(piece.language, piece.markdown);
+            break;
         case Piece::File:
             html += QStringLiteral("<p><a href=\"%1\">📎 %2</a></p>")
                         .arg(QUrl::fromLocalFile(piece.target).toString(), piece.name.toHtmlEscaped());
@@ -2059,7 +2316,23 @@ QString BoardModel::clipboardHtml(const QString &markdown) const
         this, markdown,
         [this](const QString &md, bool) { return renderHtml(md, 720, 14, {}, true); },
         [this](const QString &t) { return resolveLocal(t); },
-        [](const QString &path) { return mediaType(path) == QLatin1String("video"); });
+        [](const QString &path) { return mediaType(path) == QLatin1String("video"); },
+        [this](const QString &kind, const QString &source) {
+            // A picture, as the pasting app can't draw it
+            QSizeF size;
+            const QImage image = figureImage(kind, source, {}, 14, 2, &size);
+            if (image.isNull())
+                return QStringLiteral("<pre>") + source.toHtmlEscaped() + QStringLiteral("</pre>");
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            return QStringLiteral("<p><img src=\"data:image/png;base64,%1\" width=\"%2\" height=\"%3\" alt=\"%4\"></p>")
+                .arg(QString::fromLatin1(bytes.toBase64()))
+                .arg(int(std::round(size.width())))
+                .arg(int(std::round(size.height())))
+                .arg(source.toHtmlEscaped());
+        });
 }
 
 // Writes every card into one Markdown file, in reading order (top to bottom,

@@ -495,6 +495,23 @@ private:
     QString dataUri(const QString &path) const;
     void decorateLinks(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const;
     void decorateDueDates(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const;
+    // Formulas ($$, ```math): drawn once into Cache's cache folder, as SVG to show at any zoom. Gives url, width, height
+    // and error (what wasn't understood).
+    QVariantMap figure(const QString &kind, const QString &source, const QVariantMap &colors, int pixelSize) const;
+    // The same as a picture `scale` times as large, for the clipboard
+    QImage figureImage(const QString &kind, const QString &source, const QVariantMap &colors, int pixelSize,
+                       double scale, QSizeF *size) const;
+    // A $formula$ in a line: a picture file, its size, and whether it sits
+    // centred on the line (else on the baseline)
+    struct InlineMath {
+        QString path;
+        double width = 0;
+        double height = 0;
+        bool middle = false;
+    };
+    InlineMath inlineMath(const QString &tex, bool display, const QVariantMap &colors, int pixelSize) const;
+    mutable QHash<QByteArray, QVariantMap> m_figures;
+    mutable QHash<QByteArray, InlineMath> m_inlineMath;
     QString clipboardHtml(const QString &markdown) const;
     BoardItem makeNote(double x, double y, const QString &text) const;
     QStringList insertState(const BoardState &state, double dx, double dy);

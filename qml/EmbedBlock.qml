@@ -100,7 +100,12 @@ Rectangle {
                         return ""
                     // Text and code only: no players or previews inside previews
                     const parts = Board.renderSegments(block.note.text, Math.max(40, width - 2), 12, Theme.renderColors)
-                    return parts.filter(p => p.kind === "text" || p.kind === "code").map(p => p.html).join("")
+                    return parts.filter(p => p.kind === "text" || p.kind === "code" || p.kind === "figure")
+                                .map(p => p.kind !== "figure" ? p.html
+                                          : '<p align="center"><img src="' + p.url + '" width="'
+                                            + Math.round(Math.min(p.width, width - 4)) + '" height="'
+                                            + Math.round(p.height * Math.min(1, (width - 4) / p.width)) + '"></p>')
+                                .join("")
                 }
             }
             Rectangle {

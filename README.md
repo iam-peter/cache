@@ -92,6 +92,13 @@ request; the [website](pages/) is published from `pages/` by the
   `Ctrl+Shift+K` while editing) are syntax-highlighted in the theme's
   colours, with a button to copy the code. The language comes from the
   fence (```` ```python ````) or is guessed.
+- **Formulas**: `$E = mc^2$` in a line of text, and `$$…$$` (on lines of
+  their own) or a ```` ```math ```` block shown large and centred. Cache
+  draws the common TeX itself: fractions, roots, sub- and superscripts,
+  Greek letters, sums and integrals with limits, matrices, `cases`,
+  `aligned`, accents, `\left`/`\right` and `\mathbb` and friends; a
+  command it doesn't know shows in red. Amounts (`$5 or $10`) and `\$`
+  stay text.
 - **Connectors**: drag from one of a selected item's side handles (or with
   the connector tool) onto another item to connect them, or onto empty
   space for a new connected note. A connector leaves by the side you drag
@@ -374,7 +381,8 @@ Cache watches the folder: a note changed in another program shows the
 change at once (one undo step takes it back), and if you were editing it
 too, a bar asks whose text to keep. `.md` files you put into `notes/`
 show up on the canvas, and notes whose files you delete leave it (undo
-brings them back). Media cards from earlier versions are turned into
+brings them back). Formulas and diagrams are drawn into Cache's cache
+folder, not into the project. Media cards from earlier versions are turned into
 notes holding that media.
 
 ## Building
@@ -438,7 +446,8 @@ ctest --test-dir build --output-on-failure
 | `src/boardmodel.*` | Items and connectors: load/save, undo, media, rendering, rich copy |
 | `src/importer.cpp` | What is dropped or pasted, as Markdown: rich text, files, links, cells |
 | `src/boardops.cpp` | Several items at once, connectors, mindmaps, sections, templates, export |
-| `src/markdown.*` | Tasks and due dates, `[[wiki links]]`, #tags and code fences in a note's Markdown |
+| `src/markdown.*` | Tasks and due dates, `[[wiki links]]`, #tags, `$formulas$` and code fences in a note's Markdown |
+| `src/mathrender.*` | Draws TeX formulas (the common subset) with QPainter |
 | `src/highlight.*` | Syntax highlighting of code blocks |
 | `src/history.*` | Versions of the projects, with git |
 | `src/workspace.*` | Project folders in the workspace |
@@ -458,7 +467,7 @@ ctest --test-dir build --output-on-failure
 | `packaging/` | Debian package, Windows installer, QML imports for the deploy tools |
 | `pages/` | The website, published on GitHub Pages |
 | `.github/workflows/` | CI, nightly builds, releases and the website |
-| `tests/` | Tests of the matching, Markdown and code helpers, board model, links and history |
+| `tests/` | Tests of the matching, Markdown and code helpers, board model, links, history, and the drawn formulas |
 | `templates/` | The built-in templates |
 | `src/gridbackground.*` | Scene-graph dot grid |
 | `src/Fonts.*` | Registers the bundled fonts (from igitt) |
@@ -468,7 +477,7 @@ ctest --test-dir build --output-on-failure
 | `qml/CanvasCard.qml` | Any item: frame, move, resize, handles, folding, floating toolbar |
 | `qml/NoteBody.qml` | A rendered note and its editor, with `[[` completion |
 | `qml/*Body.qml` | Shapes, text, sections and pen lines |
-| `qml/CodeBlock.qml`, `EmbedBlock.qml`, `VideoBlock.qml`, `AudioBlock.qml`, `PdfBlock.qml`, `FileBlock.qml` | Code, link previews, videos, audio, PDFs and attached files in notes |
+| `qml/CodeBlock.qml`, `FigureBlock.qml`, `EmbedBlock.qml`, `VideoBlock.qml`, `AudioBlock.qml`, `PdfBlock.qml`, `FileBlock.qml` | Code, formulas, link previews, videos, audio, PDFs and attached files in notes |
 | `qml/LinkBody.qml` | A link card: a web page or an issue |
 | `qml/ExportDialog.qml`, `Redacted.qml` | Exporting pictures; text as grey bars for privacy |
 | `qml/CommandPalette.qml` | Ctrl+P: commands, notes, sections, cards, projects, and the services; `#` narrows |

@@ -431,6 +431,7 @@ Item {
                                    : modelData.kind === "audio" ? audioSegment
                                    : modelData.kind === "pdf" ? pdfSegment
                                    : modelData.kind === "code" ? codeSegment
+                                   : modelData.kind === "figure" ? figureSegment
                                    : modelData.kind === "embed" ? embedSegment
                                    : modelData.kind === "file" ? fileSegment
                                    : textSegment
@@ -506,6 +507,10 @@ Item {
                     Component {
                         id: codeSegment
                         CodeBlock { segment: piece.modelData }
+                    }
+                    Component {
+                        id: figureSegment
+                        FigureBlock { segment: piece.modelData }
                     }
                     Component {
                         id: fileSegment

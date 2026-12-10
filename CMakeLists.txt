@@ -67,6 +67,7 @@ qt_add_qml_module(cache
         qml/AudioBlock.qml
         ${pdf_qml_files}
         qml/CodeBlock.qml
+        qml/FigureBlock.qml
         qml/EmbedBlock.qml
         qml/FileBlock.qml
         qml/ShapeBody.qml
@@ -103,6 +104,7 @@ qt_add_qml_module(cache
     SOURCES
         src/boardmodel.h src/boardmodel.cpp src/boardops.cpp src/importer.cpp
         src/markdown.h src/markdown.cpp
+        src/mathrender.h src/mathrender.cpp
         src/highlight.h src/highlight.cpp
         src/documentfilter.h src/documentfilter.cpp
         src/searchmodel.h src/searchmodel.cpp
@@ -195,10 +197,11 @@ if(BUILD_TESTING)
     # The board model as the app uses it, on an offscreen platform
     qt_add_executable(tst_board tests/tst_board.cpp
         src/boardmodel.h src/boardmodel.cpp src/boardops.cpp src/importer.cpp
-        src/markdown.h src/markdown.cpp src/highlight.h src/highlight.cpp)
+        src/markdown.h src/markdown.cpp src/highlight.h src/highlight.cpp
+        src/mathrender.h src/mathrender.cpp)
     target_include_directories(tst_board PRIVATE src)
     target_compile_definitions(tst_board PRIVATE CACHE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts")
-    target_link_libraries(tst_board PRIVATE Qt6::Gui Qt6::Qml Qt6::Network Qt6::Test)
+    target_link_libraries(tst_board PRIVATE Qt6::Gui Qt6::Qml Qt6::Network Qt6::Svg Qt6::Test)
     qt_add_resources(tst_board "templates" PREFIX /qt/qml/Cache FILES ${template_files})
     add_test(NAME tst_board COMMAND tst_board -platform offscreen
         -o ${test_output_dir}/tst_board.txt,txt -o -,txt)
@@ -219,6 +222,15 @@ if(BUILD_TESTING)
     target_link_libraries(tst_links PRIVATE Qt6::Gui Qt6::Qml Qt6::Network Qt6::Test ${keychain_libraries})
     add_test(NAME tst_links COMMAND tst_links -platform offscreen
         -o ${test_output_dir}/tst_links.txt,txt -o -,txt)
+
+    # Formulas drawn, on an offscreen platform
+    qt_add_executable(tst_render tests/tst_render.cpp
+        src/mathrender.h src/mathrender.cpp)
+    target_include_directories(tst_render PRIVATE src)
+    target_compile_definitions(tst_render PRIVATE CACHE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts")
+    target_link_libraries(tst_render PRIVATE Qt6::Gui Qt6::Svg Qt6::Test)
+    add_test(NAME tst_render COMMAND tst_render -platform offscreen
+        -o ${test_output_dir}/tst_render.txt,txt -o -,txt)
 
     qt_add_executable(tst_history tests/tst_history.cpp src/history.h src/history.cpp)
     target_include_directories(tst_history PRIVATE src)
