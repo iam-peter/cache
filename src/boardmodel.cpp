@@ -1166,7 +1166,9 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
     int task = firstTask;
     for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
         const QTextBlockFormat::MarkerType marker = block.blockFormat().marker();
-        if (marker == QTextBlockFormat::MarkerType::NoMarker)
+        // Qt's Markdown reader leaves the marker on the paragraphs after a
+        // task list as well: only items of a list are tasks
+        if (marker == QTextBlockFormat::MarkerType::NoMarker || !block.textList())
             continue;
         const bool done = marker == QTextBlockFormat::MarkerType::Checked;
         int indent = block.blockFormat().indent();

@@ -661,6 +661,11 @@ private slots:
         QCOMPARE(segments.at(3).toMap().value("target").toString(), QStringLiteral("Other note"));
         QVERIFY(segments.at(3).toMap().value("expanded").toBool());
         QVERIFY(segments.at(4).toMap().value("html").toString().contains(QStringLiteral("note:Other%20note")));
+        // The paragraph after a list of tasks is none
+        const QString after = board.renderSegments(QStringLiteral("- [x] done\n\nPlain."), 300, 14, {})
+                                  .at(0).toMap().value("html").toString();
+        QVERIFY(after.contains(QStringLiteral("task:0")));
+        QVERIFY(!after.contains(QStringLiteral("task:1")));
     }
 
     void wikiEdges()
