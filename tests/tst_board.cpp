@@ -1186,6 +1186,71 @@ private slots:
         QCOMPARE(board.rowCount(), 0);
     }
 
+    // Notes changed, added or deleted by another program, and a canvas
+    // brought in from outside, are taken in; Cache's own saves are not
+    // taken for changes
+    void changesOutsideCache()
+    {
+        const QString path = project("outside");
+        const auto write = [&](const QString &rel, const QByteArray &data) {
+            QFile f(path + QLatin1Char('/') + rel);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(data);
+        };
+        BoardModel board;
+        board.load(path);
+        const int row = board.addNote(0, 0, QStringLiteral("# Mine"));
+        const QString id = board.get(row).value("id").toString();
+        board.save();
+        QSignalSpy changed(&board, &BoardModel::noteChangedOnDisk);
+        board.checkDisk();
+        QCOMPARE(changed.count(), 0); // its own save
+
+        // Edited elsewhere: the note says what the file says, one undo away
+        QTest::qWait(20);
+        write(QStringLiteral("notes/%1.md").arg(id), "# Theirs\n");
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 5000);
+        QCOMPARE(board.get(row).value("text").toString(), QStringLiteral("# Theirs\n"));
+        QCOMPARE(changed.at(0).at(1).toString(), QStringLiteral("# Mine"));
+        board.undo();
+        QCOMPARE(board.get(row).value("text").toString(), QStringLiteral("# Mine"));
+        board.redo();
+
+        // A new file in notes/ shows up as a note
+        write(QStringLiteral("notes/dropped.md"), "# Dropped in\n");
+        QTRY_VERIFY_WITH_TIMEOUT(board.indexOf(QStringLiteral("dropped")) >= 0, 5000);
+        board.save();
+
+        // A deleted one goes, and undo brings it back with its file
+        QSignalSpy removed(&board, &BoardModel::notesRemovedOnDisk);
+        QVERIFY(QFile::remove(path + QStringLiteral("/notes/dropped.md")));
+        board.checkDisk();
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(board.indexOf(QStringLiteral("dropped")), -1);
+        board.undo();
+        QVERIFY(board.indexOf(QStringLiteral("dropped")) >= 0);
+        board.save();
+        QVERIFY(QFile::exists(path + QStringLiteral("/notes/dropped.md")));
+
+        // A canvas.json from elsewhere (git pull): the project as it is now
+        QFile canvas(path + QStringLiteral("/canvas.json"));
+        QVERIFY(canvas.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(canvas.readAll()).object();
+        canvas.close();
+        QJsonArray items = root.value("items").toArray();
+        for (int i = 0; i < items.size(); ++i) {
+            QJsonObject o = items.at(i).toObject();
+            if (o.value("id").toString() == id) {
+                o.insert("x", 500);
+                items.replace(i, o);
+            }
+        }
+        root.insert("items", items);
+        write(QStringLiteral("canvas.json"), QJsonDocument(root).toJson());
+        board.checkDisk();
+        QCOMPARE(board.getById(id).value("x").toDouble(), 500.0);
+    }
+
     void boardPreviews()
     {
         // Another project next to this one, with a note and a section

@@ -92,6 +92,14 @@ BoardModel::BoardModel(QObject *parent)
     m_saveTimer.setInterval(700);
     m_writer.setMaxThreadCount(1);
     connect(&m_saveTimer, &QTimer::timeout, this, &BoardModel::saveInBackground);
+    // Another program's save often comes as several changes (a temporary
+    // file, a rename): looked at once they have settled
+    m_diskTimer.setSingleShot(true);
+    m_diskTimer.setInterval(300);
+    connect(&m_diskTimer, &QTimer::timeout, this, &BoardModel::checkDisk);
+    m_watcher = new QFileSystemWatcher(this);
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_diskTimer.start(); });
+    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_diskTimer.start(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, &BoardModel::save);
 }
 
@@ -228,7 +236,9 @@ void BoardModel::load(const QString &projectDir)
         const QDir dir(m_projectPath);
         QFile file(dir.filePath(QStringLiteral("canvas.json")));
         if (file.open(QIODevice::ReadOnly)) {
-            const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+            const QByteArray bytes = file.readAll();
+            rememberWrite(file.fileName(), bytes);
+            const QJsonObject root = QJsonDocument::fromJson(bytes).object();
             const QJsonObject view = root.value(QStringLiteral("view")).toObject();
             if (!view.isEmpty()) {
                 m_hasView = true;
@@ -273,6 +283,7 @@ void BoardModel::load(const QString &projectDir)
     }
     updateDerived();
     endResetModel();
+    watchProject();
 
     emit projectChanged();
     emit countChanged();
@@ -325,6 +336,7 @@ void BoardModel::close()
     m_savedTexts.clear();
     m_projectPath.clear();
     m_hasView = false;
+    watchProject();
     updateDerived();
     endResetModel();
     emit projectChanged();
@@ -399,6 +411,7 @@ QList<BoardModel::FileWrite> BoardModel::takeWrites()
             const QString path = dir.filePath(QStringLiteral("notes/%1.md").arg(it.id));
             if (saved == m_savedTexts.cend() || *saved != it.text || !QFile::exists(path)) {
                 writes.append({path, it.text.toUtf8()});
+                rememberWrite(path, writes.last().data);
                 m_savedTexts.insert(it.id, it.text);
             }
         }
@@ -432,7 +445,211 @@ QList<BoardModel::FileWrite> BoardModel::takeWrites()
                                             });
     }
     writes.append({dir.filePath(QStringLiteral("canvas.json")), QJsonDocument(root).toJson(QJsonDocument::Indented)});
+    rememberWrite(writes.last().path, writes.last().data);
     return writes;
+}
+
+// ---------------------------------------------------------------------------
+// Changes made outside Cache
+
+void BoardModel::rememberWrite(const QString &path, const QByteArray &data)
+{
+    QList<QByteArray> &recent = m_recentWrites[path];
+    recent.append(QCryptographicHash::hash(data, QCryptographicHash::Sha1));
+    while (recent.size() > 4)
+        recent.removeFirst();
+}
+
+bool BoardModel::ownWrite(const QString &path, const QByteArray &data) const
+{
+    return m_recentWrites.value(path).contains(QCryptographicHash::hash(data, QCryptographicHash::Sha1));
+}
+
+void BoardModel::watchProject()
+{
+    if (!m_watcher->files().isEmpty())
+        m_watcher->removePaths(m_watcher->files());
+    if (!m_watcher->directories().isEmpty())
+        m_watcher->removePaths(m_watcher->directories());
+    m_diskStamps.clear();
+    if (m_projectPath.isEmpty()) {
+        m_recentWrites.clear();
+        return;
+    }
+    const QDir dir(m_projectPath);
+    const QString notes = dir.filePath(QStringLiteral("notes"));
+    QStringList paths{m_projectPath};
+    if (QFileInfo(notes).isDir())
+        paths << notes;
+    const QString canvas = dir.filePath(QStringLiteral("canvas.json"));
+    QList<QFileInfo> files;
+    if (QFileInfo::exists(canvas))
+        files << QFileInfo(canvas);
+    files += QDir(notes).entryInfoList({QStringLiteral("*.md")}, QDir::Files);
+    for (const QFileInfo &fi : std::as_const(files)) {
+        paths << fi.absoluteFilePath();
+        m_diskStamps.insert(fi.absoluteFilePath(), {fi.lastModified(), fi.size()});
+    }
+    m_watcher->addPaths(paths);
+}
+
+void BoardModel::checkDisk()
+{
+    if (m_projectPath.isEmpty())
+        return;
+    // Changes of its own still to be written, or being written: their
+    // files would look changed, or deleted, from outside. Later.
+    if (m_dirty || m_writer.activeThreadCount() > 0) {
+        m_diskTimer.start();
+        return;
+    }
+    const QDir dir(m_projectPath);
+    if (!dir.exists())
+        return;
+    const auto changed = [this](const QFileInfo &fi) {
+        const auto stamp = m_diskStamps.constFind(fi.absoluteFilePath());
+        return stamp == m_diskStamps.cend() || stamp->first != fi.lastModified() || stamp->second != fi.size();
+    };
+    const auto read = [this](const QFileInfo &fi, QByteArray *bytes) {
+        m_diskStamps.insert(fi.absoluteFilePath(), {fi.lastModified(), fi.size()});
+        QFile file(fi.absoluteFilePath());
+        if (!file.open(QIODevice::ReadOnly))
+            return false;
+        *bytes = file.readAll();
+        return true;
+    };
+
+    // The canvas brought in from outside (a git pull, say): the project as
+    // it is now on disk
+    const QFileInfo canvas(dir.filePath(QStringLiteral("canvas.json")));
+    QByteArray bytes;
+    if (canvas.exists() && changed(canvas) && read(canvas, &bytes) && !ownWrite(canvas.absoluteFilePath(), bytes)
+        && !QJsonDocument::fromJson(bytes).isNull()) {
+        const double x = m_viewX, y = m_viewY, zoom = m_viewZoom;
+        const bool hadView = m_hasView;
+        load(m_projectPath);
+        // Where one was looking stays
+        if (hadView) {
+            m_hasView = true;
+            m_viewX = x;
+            m_viewY = y;
+            m_viewZoom = zoom;
+            emit viewRestored();
+        }
+        return;
+    }
+
+    QHash<QString, QFileInfo> files; // note id -> its file
+    for (const QFileInfo &fi :
+         QDir(dir.filePath(QStringLiteral("notes"))).entryInfoList({QStringLiteral("*.md")}, QDir::Files))
+        files.insert(fi.completeBaseName(), fi);
+
+    bool undoPushed = false;
+    const auto undoStep = [&] {
+        if (!undoPushed)
+            pushUndo();
+        undoPushed = true;
+    };
+    struct Change {
+        QString id;
+        QString before;
+        QString after;
+    };
+    QList<Change> changes;
+    QStringList removed;
+    for (int row = 0; row < m_items.size(); ++row) {
+        const BoardItem &it = m_items.at(row);
+        if (it.type != QLatin1String("note"))
+            continue;
+        const auto file = files.constFind(it.id);
+        if (file == files.cend()) {
+            // Written once and gone now: deleted outside
+            if (m_savedTexts.contains(it.id) && !it.locked)
+                removed << it.id;
+            continue;
+        }
+        if (!changed(*file) || !read(*file, &bytes) || ownWrite(file->absoluteFilePath(), bytes))
+            continue;
+        const QString text = QString::fromUtf8(bytes);
+        if (text == m_savedTexts.value(it.id) && text == it.text)
+            continue;
+        m_savedTexts.insert(it.id, text);
+        if (text == it.text)
+            continue;
+        undoStep();
+        changes.append({it.id, it.text, text});
+        m_items[row].text = text;
+        emitRow(row, kTextRoles);
+    }
+
+    // Notes put into notes/ from outside: on the canvas, beside the rest
+    QSet<QString> known;
+    for (const BoardItem &it : std::as_const(m_items))
+        known.insert(it.id);
+    QList<QFileInfo> added;
+    for (auto f = files.cbegin(); f != files.cend(); ++f) {
+        if (!known.contains(f.key()) && !m_savedTexts.contains(f.key()))
+            added << f.value();
+    }
+    std::sort(added.begin(), added.end(),
+              [](const QFileInfo &a, const QFileInfo &b) { return a.fileName() < b.fileName(); });
+    if (!added.isEmpty()) {
+        const QRectF bounds = itemsBounds();
+        double y = bounds.isEmpty() ? 0 : bounds.top();
+        const double x = bounds.isEmpty() ? 0 : bounds.right() + 60;
+        for (const QFileInfo &fi : std::as_const(added)) {
+            if (!read(fi, &bytes))
+                continue;
+            undoStep();
+            BoardItem note = makeNote(x, y, QString::fromUtf8(bytes));
+            note.id = fi.completeBaseName();
+            m_savedTexts.insert(note.id, note.text);
+            y += note.h + 30;
+            appendItem(note); // canvas.json takes it in
+        }
+    }
+
+    if (!removed.isEmpty()) {
+        undoStep();
+        for (const QString &id : std::as_const(removed)) {
+            m_savedTexts.remove(id); // nothing left to delete
+            const int row = indexOf(id);
+            if (row < 0)
+                continue;
+            beginRemoveRows({}, row, row);
+            m_items.removeAt(row);
+            endRemoveRows();
+        }
+        m_links.erase(std::remove_if(m_links.begin(), m_links.end(),
+                                     [this](const BoardLink &l) { return indexOf(l.from) < 0 || indexOf(l.to) < 0; }),
+                      m_links.end());
+        emit countChanged();
+        updateDerived();
+        emit linksChanged();
+        markDirty();
+    }
+    if (!changes.isEmpty() || !removed.isEmpty())
+        textsChanged();
+    for (const Change &c : std::as_const(changes))
+        emit noteChangedOnDisk(c.id, c.before, c.after);
+    if (!removed.isEmpty())
+        emit notesRemovedOnDisk(int(removed.size()));
+
+    // Paths replaced by a rename (as most programs save) drop out of the
+    // watch: back in, with the files that are new
+    QStringList watch;
+    const QStringList watched = m_watcher->files() + m_watcher->directories();
+    const QString notesDir = dir.filePath(QStringLiteral("notes"));
+    if (QFileInfo(notesDir).isDir() && !watched.contains(notesDir))
+        watch << notesDir;
+    if (canvas.exists() && !watched.contains(canvas.absoluteFilePath()))
+        watch << canvas.absoluteFilePath();
+    for (const QFileInfo &fi : std::as_const(files)) {
+        if (!watched.contains(fi.absoluteFilePath()))
+            watch << fi.absoluteFilePath();
+    }
+    if (!watch.isEmpty())
+        m_watcher->addPaths(watch);
 }
 
 void BoardModel::markDirty()

@@ -15,7 +15,12 @@ Item {
 
     clip: true
 
+    // The note's file changed outside Cache while this editor held changes
+    // of its own: neither is saved over the other till one is chosen
+    property bool diskConflict: false
+
     function beginEdit() {
+        diskConflict = false
         mediaCache = null
         editor.text = card.itemText
         const at = card.canvas.editCursor
@@ -24,6 +29,8 @@ Item {
         editor.forceActiveFocus()
     }
     function commit() {
+        if (diskConflict)
+            return
         if (editor.text !== card.itemText)
             Board.setText(card.index, editor.text)
     }
@@ -311,6 +318,25 @@ Item {
         function onFormatRequested(id, action) {
             if (id === body.card.itemId && body.editing)
                 body.format(action)
+        }
+    }
+
+    // Changed in another program: an editor with nothing new of its own
+    // takes that in; one with changes of its own asks which to keep
+    Connections {
+        target: Board
+        enabled: body.editing
+        function onNoteChangedOnDisk(id, before, after) {
+            if (id !== body.card.itemId)
+                return
+            if (editor.text === before || editor.text === after) {
+                const cursor = editor.cursorPosition
+                editor.text = after
+                editor.cursorPosition = Math.min(cursor, editor.length)
+            } else {
+                commitTimer.stop()
+                body.diskConflict = true
+            }
         }
     }
 
@@ -790,6 +816,56 @@ Item {
                 text: modelData.current ? modelData.title : modelData.projectName + " / " + modelData.title
                 icon.source: Icons.source("link")
                 onClicked: editor.acceptSuggestion(modelData.insert)
+            }
+        }
+    }
+
+    Rectangle {
+        id: conflictBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 1
+        z: 2
+        visible: body.editing && body.diskConflict
+        height: conflictRow.implicitHeight + 12
+        radius: Theme.radius
+        color: Theme.card
+        border.color: Theme.cardBorder
+
+        Row {
+            id: conflictRow
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 8
+            spacing: 8
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - mine.width - theirs.width - 2 * parent.spacing
+                text: qsTr("Changed in another program as well.")
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+            }
+            Button {
+                id: theirs
+                text: qsTr("Take theirs")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Shows the note as the other program saved it; Ctrl+Z here brings back what you wrote")
+                onClicked: {
+                    body.diskConflict = false
+                    editor.text = body.card.itemText
+                }
+            }
+            Button {
+                id: mine
+                text: qsTr("Keep mine")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Saves what you wrote over the other program's version")
+                onClicked: {
+                    body.diskConflict = false
+                    body.commit()
+                }
             }
         }
     }

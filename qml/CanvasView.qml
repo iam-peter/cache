@@ -1491,6 +1491,10 @@ Item {
 
     Connections {
         target: Board
+        function onNotesRemovedOnDisk(count) {
+            toast.show(count === 1 ? qsTr("A note's file was deleted in another program: took it off the canvas (Ctrl+Z brings it back)")
+                                   : qsTr("%1 notes' files were deleted in another program: took them off the canvas (Ctrl+Z brings them back)").arg(count))
+        }
         function onViewRestored() {
             if (Board.hasView) {
                 view.applyView(Board.viewX, Board.viewY, Board.viewZoom)

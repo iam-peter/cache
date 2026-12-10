@@ -354,9 +354,12 @@ My Project/
 └── assets/          images and videos the notes embed (copied in on import)
 ```
 
-Changes save automatically. Notes stay readable in any Markdown editor, and
-`.md` files you put into `notes/` yourself show up on the canvas the next
-time the project opens. Media cards from earlier versions are turned into
+Changes save automatically. Notes stay readable in any Markdown editor.
+Cache watches the folder: a note changed in another program shows the
+change at once (one undo step takes it back), and if you were editing it
+too, a bar asks whose text to keep. `.md` files you put into `notes/`
+show up on the canvas, and notes whose files you delete leave it (undo
+brings them back). Media cards from earlier versions are turned into
 notes holding that media.
 
 ## Building

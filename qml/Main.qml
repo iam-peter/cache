@@ -48,6 +48,15 @@ ApplicationWindow {
         function onSaved() { History.schedule(Workspace.rootPath, Workspace.currentName) }
     }
 
+    // Back from another program, which may have changed the notes
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive)
+                Board.checkDisk()
+        }
+    }
+
     Connections {
         target: Workspace
         function onCurrentChanged() {

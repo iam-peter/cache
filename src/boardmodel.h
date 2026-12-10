@@ -2,6 +2,8 @@
 
 #include <QAbstractListModel>
 #include <QColor>
+#include <QDateTime>
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QList>
 #include <QPointF>
@@ -172,6 +174,11 @@ public:
     Q_INVOKABLE void close();
     // Writes what changed now, after any writes under way in the background
     Q_INVOKABLE void save();
+    // Takes in what changed in the project's files outside Cache: notes
+    // edited, added or deleted by another program, a canvas.json brought in
+    // by git. Runs by itself when the files change, and when the window
+    // becomes active again.
+    Q_INVOKABLE void checkDisk();
 
     // Creating items. Media positions are the centre of the new item.
     // w and h: the size it was dragged out to; 0 for the usual size
@@ -432,6 +439,12 @@ signals:
     // A background download finished: what was put in as `before` (a web
     // image or link) is now `after`, in the notes and in an open editor
     void textReplaced(const QString &before, const QString &after);
+    // A note's file was changed outside Cache, and the note took that in:
+    // `before` is what it said till then, for an editor open on it
+    void noteChangedOnDisk(const QString &id, const QString &before, const QString &after);
+    // Notes whose files were deleted outside Cache, taken off the canvas
+    // (undo brings them back)
+    void notesRemovedOnDisk(int count);
 
 public:
     // For the search, which reads the open project from memory: what is
@@ -493,6 +506,10 @@ private:
     QString saveImageAsset(const QImage &image, const QString &prefix);
     QSizeF displaySize(const QString &absPath, const QString &type) const;
     void adoptLooseNotes();
+    // Watching the project's files (checkDisk)
+    void watchProject();
+    void rememberWrite(const QString &path, const QByteArray &data);
+    bool ownWrite(const QString &path, const QByteArray &data) const;
     static QString mediaType(const QString &path);
     static QJsonObject toJson(const BoardItem &item, bool inlineText);
     static BoardItem itemFromJson(const QJsonObject &o);
@@ -527,6 +544,13 @@ private:
     static bool writeFiles(const QList<FileWrite> &writes);
     void saveInBackground();
     mutable QHash<QString, QSizeF> m_imageSizes;
+    QFileSystemWatcher *m_watcher = nullptr;
+    QTimer m_diskTimer;
+    // The last few contents Cache wrote to each file, so its own saves
+    // aren't taken for changes from outside
+    QHash<QString, QList<QByteArray>> m_recentWrites;
+    // When each file was last seen as it is: path -> modified time and size
+    QHash<QString, QPair<QDateTime, qint64>> m_diskStamps;
     QNetworkAccessManager *m_network = nullptr;
     std::function<QVariantMap(const QString &)> m_linkInfo;
 
