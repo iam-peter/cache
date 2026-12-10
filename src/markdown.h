@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDate>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -16,6 +17,7 @@ struct Task {
     bool done = false;
     int indent = 0; // leading spaces
     QString text;
+    QDate due;      // "@2026-12-15" in its text; invalid if none
 };
 QList<Task> tasks(const QString &markdown);
 // The note with its n-th task (0-based) ticked or unticked
@@ -58,6 +60,11 @@ bool hasTag(const QStringList &tags, const QString &tag);
 bool isTag(const QString &word);
 // The #tags as links to tag:<tag>, for rendering
 QString linkTags(const QString &markdown);
+
+// When a task is due: "@2026-12-15" in its text. Invalid if it has none.
+QDate dueDate(const QString &text);
+// The text without its due date, for showing it apart
+QString withoutDueDate(const QString &text);
 
 // ```language ... ``` blocks
 struct Fence {

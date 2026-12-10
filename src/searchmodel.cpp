@@ -592,23 +592,25 @@ QVariantList SearchModel::tasks()
     });
     QVariantList list;
     const auto add = [&list](const Entry &e, int task, const QString &text, bool done) {
+        const QDate due = Markdown::dueDate(text);
         list.append(QVariantMap{
             {QStringLiteral("projectName"), e.projectName},
             {QStringLiteral("projectPath"), e.projectPath},
             {QStringLiteral("noteId"), e.id},
             {QStringLiteral("noteTitle"), e.note->title},
             {QStringLiteral("task"), task},
-            {QStringLiteral("text"), text},
+            {QStringLiteral("text"), plainText(due.isValid() ? Markdown::withoutDueDate(text) : text)},
+            {QStringLiteral("due"), due.isValid() ? due.toString(Qt::ISODate) : QString()},
             {QStringLiteral("done"), done},
             {QStringLiteral("current"), e.current},
         });
     };
     for (const Entry &e : std::as_const(entries)) {
         if (!e.noteTask.isEmpty())
-            add(e, -1, plainText(e.note->title), e.noteTask == QLatin1String("done"));
+            add(e, -1, e.note->title, e.noteTask == QLatin1String("done"));
         const QList<Markdown::Task> &tasks = e.note->tasks;
         for (int n = 0; n < tasks.size(); ++n)
-            add(e, n, plainText(tasks.at(n).text), tasks.at(n).done);
+            add(e, n, tasks.at(n).text, tasks.at(n).done);
     }
     m_tasks = list;
     m_tasksGeneration = m_generation;

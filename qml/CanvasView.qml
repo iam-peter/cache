@@ -71,6 +71,7 @@ Item {
     signal formatRequested(string id, string action)
     // A #tag clicked in a note: the sidebar looks for it
     signal searchRequested(string text)
+    function notify(text, seconds) { toast.show(text, seconds) }
 
     clip: true
     focus: true

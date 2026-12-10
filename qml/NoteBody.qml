@@ -227,7 +227,15 @@ Item {
             mediaCache = Board.mediaList(card.itemId, editor.text)
             mediaCacheLinks = links
         }
-        const items = mediaCache.filter(fits)
+        let items = mediaCache.filter(fits)
+        // After @, days too: "@2026-12-24" in a task is when it's due.
+        // On a task's line they come first.
+        if (t.at) {
+            const days = body.daySuggestions().filter(d => d.name.toLowerCase().startsWith(p) || d.file.startsWith(p))
+            const lineStart = editor.text.lastIndexOf("\n", t.start - 1) + 1
+            const onTask = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]/.test(editor.text.substring(lineStart, t.start))
+            items = onTask ? days.concat(items) : items.concat(p.length > 0 ? days : [])
+        }
         if (items.length === 0) {
             mediaPopup.close()
             return
@@ -242,9 +250,35 @@ Item {
         mediaPopup.y = r.y + 4
         mediaPopup.open()
     }
+    // Days to pick after @: today, tomorrow, the next weekdays, in a week
+    function daySuggestions() {
+        const list = []
+        const add = (name, offset) => {
+            const d = new Date()
+            d.setDate(d.getDate() + offset)
+            list.push({ kind: "date", name: name, file: Qt.formatDate(d, "yyyy-MM-dd"),
+                        noteTitle: d.toLocaleDateString(Qt.locale(), "dddd, d MMMM yyyy"), current: true })
+        }
+        add(qsTr("Today"), 0)
+        add(qsTr("Tomorrow"), 1)
+        for (let i = 2; i < 7; ++i) {
+            const d = new Date()
+            d.setDate(d.getDate() + i)
+            add(d.toLocaleDateString(Qt.locale(), "dddd"), i)
+        }
+        add(qsTr("In a week"), 7)
+        add(qsTr("In two weeks"), 14)
+        return list
+    }
     function acceptMedia(item) {
         if (!item)
             return
+        if (item.kind === "date") {
+            editor.remove(mediaStart, editor.cursorPosition)
+            editor.insert(mediaStart, "@" + item.file + " ")
+            mediaPopup.close()
+            return
+        }
         editor.remove(mediaStart, editor.cursorPosition)
         // Another note's medium by its file name: that one is linked in
         // every note, where a name like "other" would be just a word
@@ -707,7 +741,7 @@ Item {
 
     // The Markdown line of the medium the list is on, in this note
     Rectangle {
-        readonly property var item: body.mediaCurrent && body.mediaCurrent.current ? body.mediaCurrent : null
+        readonly property var item: body.mediaCurrent && body.mediaCurrent.current && body.mediaCurrent.kind !== "date" ? body.mediaCurrent : null
         readonly property rect line: item ? (editor.text, editor.positionToRectangle(item.at)) : Qt.rect(0, 0, 0, 0)
         parent: editor
         visible: item !== null
@@ -771,7 +805,8 @@ Item {
                         Icon {
                             anchors.centerIn: parent
                             visible: mediaEntry.modelData.kind !== "image"
-                            name: mediaEntry.modelData.kind === "video" ? "film" : "link"
+                            name: mediaEntry.modelData.kind === "video" ? "film"
+                                : mediaEntry.modelData.kind === "date" ? "calendar" : "link"
                             color: mediaEntry.modelData.kind === "video" ? "#ffffff" : Theme.textMuted
                         }
                     }
@@ -785,7 +820,8 @@ Item {
                         }
                         Label {
                             width: parent.width
-                            text: (mediaEntry.modelData.current ? qsTr("This note") : mediaEntry.modelData.noteTitle)
+                            text: mediaEntry.modelData.kind === "date" ? mediaEntry.modelData.noteTitle
+                                  : (mediaEntry.modelData.current ? qsTr("This note") : mediaEntry.modelData.noteTitle)
                                   + (mediaEntry.modelData.file !== mediaEntry.modelData.name ? " · " + mediaEntry.modelData.file : "")
                             elide: Text.ElideRight
                             color: Theme.textMuted

@@ -17,6 +17,7 @@ const QRegularExpression kTag(QStringLiteral(R"((?<![\w#&/\\])#([\p{L}_][\p{L}\p
 // What #words in it are no tags: code, links, [[links]], HTML, addresses
 const QRegularExpression kNoTags(QStringLiteral(R"(`[^`]*`?|!?\[[^\]]*\]\([^)]*\)|\[\[[^\]]*\]\]|<[^>]*>|\b[a-z][a-z0-9+.-]*://\S+)"),
                                  QRegularExpression::CaseInsensitiveOption);
+const QRegularExpression kDue(QStringLiteral(R"((?<![\w@.])@(\d{4}-\d{2}-\d{2})(?![\w-]))"));
 
 struct TagAt {
     qsizetype start = 0;  // of the #
@@ -121,7 +122,8 @@ QList<Task> tasks(const QString &markdown)
     forProseLines(markdown.split(QLatin1Char('\n')), [&](int i, const QString &line) {
         const QRegularExpressionMatch m = kTask.match(line);
         if (m.hasMatch())
-            result.append({i, m.captured(2) != QLatin1String(" "), int(m.captured(1).size()), m.captured(3)});
+            result.append({i, m.captured(2) != QLatin1String(" "), int(m.captured(1).size()), m.captured(3),
+                           dueDate(m.captured(3))});
     });
     return result;
 }
@@ -284,6 +286,19 @@ QString linkTags(const QString &markdown)
         lines[i] = out;
     });
     return lines.join(QLatin1Char('\n'));
+}
+
+QDate dueDate(const QString &text)
+{
+    const QRegularExpressionMatch m = kDue.match(text);
+    return m.hasMatch() ? QDate::fromString(m.captured(1), Qt::ISODate) : QDate();
+}
+
+QString withoutDueDate(const QString &text)
+{
+    QString out = text;
+    out.remove(kDue);
+    return out.simplified();
 }
 
 QList<Fence> fences(const QString &markdown)

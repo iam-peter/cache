@@ -81,6 +81,13 @@ request; the [website](pages/) is published from `pages/` by the
   gets a box in its corner and fades once done. The sidebar's **Tasks**
   tab lists them all, of every project: open ones first, then the done
   ones, which fold away; ticking or unticking there works too.
+- **Due dates and reminders**: `@2026-12-24` in a task makes it due that
+  day; typing `@` on a task line offers today, tomorrow, the next
+  weekdays and the weeks ahead. The note says when in words (*due
+  tomorrow*, *due 24 Dec*), red once it's overdue and amber on the day.
+  The Tasks tab gathers the tasks with a date at the top, soonest first,
+  and Cache reminds you once a day of what is due, with a notice and a
+  nudge of the taskbar.
 - **Code snippets**: fenced code blocks (`K` for a new snippet,
   `Ctrl+Shift+K` while editing) are syntax-highlighted in the theme's
   colours, with a button to copy the code. The language comes from the
@@ -429,7 +436,7 @@ ctest --test-dir build --output-on-failure
 | `src/boardmodel.*` | Items and connectors: load/save, undo, media, rendering, rich copy |
 | `src/importer.cpp` | What is dropped or pasted, as Markdown: rich text, files, links, cells |
 | `src/boardops.cpp` | Several items at once, connectors, mindmaps, sections, templates, export |
-| `src/markdown.*` | Tasks, `[[wiki links]]`, #tags and code fences in a note's Markdown |
+| `src/markdown.*` | Tasks and due dates, `[[wiki links]]`, #tags and code fences in a note's Markdown |
 | `src/highlight.*` | Syntax highlighting of code blocks |
 | `src/history.*` | Versions of the projects, with git |
 | `src/workspace.*` | Project folders in the workspace |

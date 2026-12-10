@@ -27,6 +27,26 @@ Pane {
         search.forceActiveFocus()
         search.cursorPosition = search.text.length
     }
+    // A task's due day ("2026-12-15") in words, and the tone it shows in:
+    // past red, today amber, later plain
+    function dueLabel(iso, done) {
+        if (!iso)
+            return { text: "", color: Theme.textMuted }
+        const today = new Date()
+        today.setHours(0, 0, 0, 0)
+        const parts = iso.split("-")
+        const day = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]))
+        const days = Math.round((day - today) / 86400000)
+        const text = days === 0 ? qsTr("due today") : days === 1 ? qsTr("due tomorrow")
+                   : days === -1 ? qsTr("due yesterday")
+                   : days < 0 ? qsTr("%1 days overdue").arg(-days)
+                   : days < 7 ? qsTr("due %1").arg(day.toLocaleDateString(Qt.locale(), "dddd"))
+                   : qsTr("due %1").arg(day.toLocaleDateString(Qt.locale(), day.getFullYear() === today.getFullYear()
+                                                                            ? "d MMM" : "d MMM yyyy"))
+        const color = done ? Theme.textMuted : days < 0 ? Theme.toneColor("failed")
+                    : days === 0 ? Theme.renderColors.toneDue : Theme.textMuted
+        return { text: text, color: color, days: days }
+    }
     function openResult(row) {
         if (row < 0 || row >= resultList.count)
             return
@@ -157,8 +177,11 @@ Pane {
             visible: !Search.active
             TabButton { text: qsTr("Notes (%1)").arg(documentList.count) }
             TabButton {
-                readonly property int open: Search.revision >= 0 ? Search.tasks().filter(t => !t.done).length : 0
-                text: open > 0 ? qsTr("Tasks (%1)").arg(open) : qsTr("Tasks")
+                readonly property var open: Search.revision >= 0 ? Search.tasks().filter(t => !t.done) : []
+                // Due today or before
+                readonly property int due: open.filter(t => t.due !== "" && sidebar.dueLabel(t.due, false).days <= 0).length
+                text: due > 0 ? qsTr("Tasks (%1, %2 due)").arg(open.length).arg(due)
+                    : open.length > 0 ? qsTr("Tasks (%1)").arg(open.length) : qsTr("Tasks")
             }
             TabButton {
                 readonly property int count: Search.revision >= 0 ? Search.tags().length : 0
@@ -264,8 +287,17 @@ Pane {
                     }
                 }
                 const open = all.filter(t => !t.done), done = all.filter(t => t.done)
-                rows.push({ section: "open", count: open.length })
-                addGroup(open)
+                // Those with a day to be done by first, soonest first,
+                // whatever their project
+                const due = open.filter(t => t.due !== "").sort((a, b) => a.due.localeCompare(b.due))
+                if (due.length > 0) {
+                    rows.push({ section: "due", count: due.length })
+                    for (const t of due)
+                        rows.push(Object.assign({ showProject: !t.current }, t))
+                }
+                const rest = open.filter(t => t.due === "")
+                rows.push({ section: "open", count: rest.length })
+                addGroup(rest)
                 if (done.length > 0) {
                     rows.push({ section: "done", count: done.length })
                     if (!doneFolded)
@@ -301,6 +333,7 @@ Pane {
                                 text: entry.modelData.section === "done" ? qsTr("Done (%1)").arg(entry.modelData.count)
                                     : entry.modelData.section === "review" ? qsTr("To review (%1)").arg(entry.modelData.count)
                                     : entry.modelData.section === "assigned" ? qsTr("Assigned to me (%1)").arg(entry.modelData.count)
+                                    : entry.modelData.section === "due" ? qsTr("With a due date (%1)").arg(entry.modelData.count)
                                                                            : qsTr("Open (%1)").arg(entry.modelData.count)
                                 font.weight: Styles.Primitives.fontWeight.semiBold
                                 color: Theme.text
@@ -422,13 +455,28 @@ Pane {
                                         color: entry.modelData.done ? Theme.textMuted : Theme.text
                                     }
                                 }
-                                Label {
+                                Row {
                                     width: parent.width
-                                    visible: entry.modelData.task >= 0
-                                    text: entry.modelData.noteTitle
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Styles.Primitives.fontSize.small
-                                    color: Theme.textMuted
+                                    visible: entry.modelData.task >= 0 || entry.modelData.due !== ""
+                                    spacing: Styles.Primitives.spacing.sp050
+                                    readonly property var due: sidebar.dueLabel(entry.modelData.due, entry.modelData.done)
+                                    Label {
+                                        id: dueText
+                                        visible: text !== ""
+                                        text: parent.due.text
+                                        font.pixelSize: Styles.Primitives.fontSize.small
+                                        font.weight: Styles.Primitives.fontWeight.semiBold
+                                        color: parent.due.color
+                                    }
+                                    Label {
+                                        width: parent.width - (dueText.visible ? dueText.implicitWidth + parent.spacing : 0)
+                                        visible: entry.modelData.task >= 0 || entry.modelData.showProject === true
+                                        text: (entry.modelData.showProject ? entry.modelData.projectName + " / " : "")
+                                              + (entry.modelData.task >= 0 ? entry.modelData.noteTitle : "")
+                                        elide: Text.ElideRight
+                                        font.pixelSize: Styles.Primitives.fontSize.small
+                                        color: Theme.textMuted
+                                    }
                                 }
                             }
                         }
@@ -442,7 +490,8 @@ Pane {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 visible: taskList.count === 0
-                text: qsTr("No tasks. Write “- [ ] something” in a note, or make a whole note a task with its toolbar.")
+                text: qsTr("No tasks. Write “- [ ] something” in a note, or make a whole note a task with its toolbar. "
+                           + "“@2026-12-24” in a task is the day it is due.")
                 color: Theme.textMuted
             }
         }

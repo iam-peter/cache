@@ -494,6 +494,7 @@ private:
                        bool forClipboard, const QStringList &highlight = {}, int firstTask = 0) const;
     QString dataUri(const QString &path) const;
     void decorateLinks(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const;
+    void decorateDueDates(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const;
     QString clipboardHtml(const QString &markdown) const;
     BoardItem makeNote(double x, double y, const QString &text) const;
     QStringList insertState(const BoardState &state, double dx, double dy);

@@ -117,6 +117,8 @@ QtObject {
         toneProgress: s.info_default,
         toneDone: s.success_default,
         toneFailed: s.danger_default,
+        // A task due today
+        toneDue: s.warning_default,
     })
     readonly property color codeBackground: s.background_secondary
 }

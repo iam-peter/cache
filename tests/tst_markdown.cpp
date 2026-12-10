@@ -65,6 +65,19 @@ private slots:
                  QStringLiteral("a [#b/c](tag:b/c) and `#d`"));
     }
 
+    void dueDates()
+    {
+        QCOMPARE(Markdown::dueDate(QStringLiteral("Ship it @2026-12-24")), QDate(2026, 12, 24));
+        QCOMPARE(Markdown::dueDate(QStringLiteral("Ship it (@2026-12-24)")), QDate(2026, 12, 24));
+        QCOMPARE(Markdown::dueDate(QStringLiteral("mail me@2026-12-24")), QDate());
+        QCOMPARE(Markdown::dueDate(QStringLiteral("@2026-02-30")), QDate());
+        QCOMPARE(Markdown::withoutDueDate(QStringLiteral("Ship @2026-12-24 it")), QStringLiteral("Ship it"));
+        const QList<Markdown::Task> tasks = Markdown::tasks(QStringLiteral("- [ ] a @2026-01-02\n- [x] b"));
+        QCOMPARE(tasks.size(), 2);
+        QCOMPARE(tasks.at(0).due, QDate(2026, 1, 2));
+        QVERIFY(!tasks.at(1).due.isValid());
+    }
+
     void tasks()
     {
         const QString md = QStringLiteral("# List\n- [ ] one\n  - [x] two\n1. [ ] three\n```\n- [ ] in code\n```\n* [X] four");

@@ -80,12 +80,11 @@ public:
     // Notes that link to this one: projectPath, projectName, noteId, title
     Q_INVOKABLE QVariantList backlinks(const QString &projectPath, const QString &noteId);
     Q_INVOKABLE int backlinkCount(const QString &projectPath, const QString &noteId);
-    // Every unticked task in every project: projectName, projectPath,
-    // noteId, noteTitle, task (its number in the note), text, current
     // Every task of every project, the open one first: the checklist items
     // of the notes, and the notes that are tasks themselves. Each:
     // projectName, projectPath, noteId, noteTitle, task (its number in the
-    // note, -1 for the note itself), text, done, current.
+    // note, -1 for the note itself), text (without its due date), done,
+    // current, due (the day it is due, as 2026-12-15, or "").
     Q_INVOKABLE QVariantList tasks();
     // Every #tag of every project, most used first: tag (as first
     // written), count (of notes)

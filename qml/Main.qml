@@ -48,6 +48,33 @@ ApplicationWindow {
         function onSaved() { History.schedule(Workspace.rootPath, Workspace.currentName) }
     }
 
+    // Tasks that come due ("@2026-12-24"): once a day each, a word on the
+    // canvas, and the window asks for attention
+    property var reminded: ({})
+    function remind() {
+        const today = Qt.formatDate(new Date(), "yyyy-MM-dd")
+        const due = Search.tasks().filter(t => !t.done && t.due !== "" && t.due <= today)
+        const fresh = due.filter(t => win.reminded[t.projectPath + "\n" + t.noteId + "\n" + t.text] !== today)
+        if (fresh.length === 0)
+            return
+        for (const t of fresh)
+            win.reminded[t.projectPath + "\n" + t.noteId + "\n" + t.text] = today
+        canvasView.notify(fresh.length === 1 ? qsTr("Due: %1").arg(fresh[0].text)
+                                             : qsTr("%1 tasks are due: see the Tasks tab").arg(due.length), 8)
+        win.alert(0)
+    }
+    Timer {
+        interval: 60 * 1000
+        running: true
+        repeat: true
+        onTriggered: win.remind()
+    }
+    Timer { // once the projects are read
+        interval: 4000
+        running: true
+        onTriggered: win.remind()
+    }
+
     // Back from another program, which may have changed the notes
     Connections {
         target: Qt.application

@@ -1511,6 +1511,8 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
         cursor.setCharFormat(run.format);
     }
 
+    if (!forClipboard)
+        decorateDueDates(doc, colors, pixelSize);
     if (!forClipboard && m_linkInfo)
         decorateLinks(doc, colors, pixelSize);
 
@@ -1618,6 +1620,48 @@ void BoardModel::decorateLinks(QTextDocument &doc, const QVariantMap &colors, in
             label.setBackground(background);
         }
         cursor.insertText(QStringLiteral("\u00a0%1\u00a0").arg(status.toUpper()), label);
+    }
+}
+
+// "@2026-12-15" in a note: the day as a label, in the colour of how near
+// it is: past (and not done) red, today amber, later as a plain label
+void BoardModel::decorateDueDates(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const
+{
+    static const QRegularExpression due(QStringLiteral(R"((?<![\w@.])@(\d{4}-\d{2}-\d{2})(?![\w-]))"));
+    if (!doc.toPlainText().contains(QLatin1Char('@')))
+        return;
+    const QDate today = QDate::currentDate();
+    const QColor muted = colors.value(QStringLiteral("muted")).value<QColor>();
+    for (QTextCursor found = doc.find(due); !found.isNull(); found = doc.find(due, found)) {
+        const QTextCharFormat current = found.charFormat();
+        if (current.isAnchor() || current.fontFixedPitch()
+            || current.fontFamilies().toStringList().join(QLatin1Char(' ')).contains(QLatin1String("Mono")))
+            continue; // in a link or code
+        const QDate date = QDate::fromString(found.selectedText().mid(1), Qt::ISODate);
+        if (!date.isValid())
+            continue;
+        const bool done = current.fontStrikeOut();
+        QColor color = done ? muted
+                       : date < today  ? colors.value(QStringLiteral("toneFailed")).value<QColor>()
+                       : date == today ? colors.value(QStringLiteral("toneDue")).value<QColor>()
+                                       : colors.value(QStringLiteral("toneTodo")).value<QColor>();
+        if (!color.isValid())
+            color = muted;
+        QTextCharFormat label = current;
+        label.setFontWeight(QFont::DemiBold);
+        label.setProperty(QTextFormat::FontPixelSize, std::max(8, int(std::round(pixelSize * 0.85))));
+        if (color.isValid()) {
+            label.setForeground(color);
+            QColor background = color;
+            background.setAlphaF(0.16f);
+            label.setBackground(background);
+        }
+        const QString day = date == today                ? tr("today")
+                            : date == today.addDays(1)   ? tr("tomorrow")
+                            : date == today.addDays(-1)  ? tr("yesterday")
+                            : date.year() == today.year() ? QLocale().toString(date, QStringLiteral("d MMM"))
+                                                          : QLocale().toString(date, QStringLiteral("d MMM yyyy"));
+        found.insertText(QStringLiteral("\u00a0%1\u00a0").arg(tr("due %1").arg(day)), label);
     }
 }
 
