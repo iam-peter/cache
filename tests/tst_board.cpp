@@ -645,6 +645,39 @@ private slots:
         QVERIFY(html.contains(QStringLiteral("☑")));
     }
 
+    // Formulas and Mermaid diagrams: pictures in the note; tags and due
+    // days marked in its text
+    void figuresTagsAndDueDays()
+    {
+        BoardModel board;
+        board.load(project("figures"));
+        const QString md = QStringLiteral(
+            "# T #idea\n\nInline $a_i^2$ and $5 or $10.\n\n$$\n\\frac{1}{2}\n$$\n\n"
+            "```mermaid\ngraph LR\n  A --> B\n```\n\n```mermaid\npie\n```\n\n- [ ] ship @2020-01-01\n");
+        const QVariantList segments = board.renderSegments(md, 300, 14, {});
+        QStringList kinds;
+        for (const QVariant &s : segments)
+            kinds << s.toMap().value("kind").toString();
+        QCOMPARE(kinds, (QStringList{"text", "figure", "figure", "code", "text"}));
+        const QString html = segments.at(0).toMap().value("html").toString();
+        QVERIFY(html.contains(QStringLiteral("<a href=\"tag:idea\" style=\"text-decoration:none\">")));
+        QVERIFY(html.contains(QStringLiteral(".png"))); // the formula
+        QVERIFY(html.contains(QStringLiteral("$5 or $10"))); // amounts stay
+        const QVariantMap math = segments.at(1).toMap();
+        QCOMPARE(math.value("figure").toString(), QStringLiteral("math"));
+        QVERIFY(QFile::exists(math.value("path").toString()));
+        QVERIFY(math.value("width").toDouble() > 5);
+        const QVariantMap diagram = segments.at(2).toMap();
+        QCOMPARE(diagram.value("figure").toString(), QStringLiteral("mermaid"));
+        QFile svg(diagram.value("path").toString());
+        QVERIFY(svg.open(QIODevice::ReadOnly));
+        QVERIFY(svg.readAll().contains("<svg"));
+        // A kind not drawn: its code, and why
+        QVERIFY(!segments.at(3).toMap().value("error").toString().isEmpty());
+        // A day gone by: said in words
+        QVERIFY(segments.at(4).toMap().value("html").toString().contains(QStringLiteral("due ")));
+    }
+
     void segments()
     {
         BoardModel board;

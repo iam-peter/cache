@@ -64,5 +64,15 @@ Rectangle {
             font.family: Theme.monoFont.family
             font.pixelSize: 13
         }
+
+        // A diagram that couldn't be drawn: why
+        Label {
+            width: parent.width
+            visible: (block.segment.error || "") !== ""
+            text: qsTr("Not drawn: %1").arg(block.segment.error || "")
+            wrapMode: Text.Wrap
+            font.pixelSize: Styles.Primitives.fontSize.small
+            color: Theme.textMuted
+        }
     }
 }

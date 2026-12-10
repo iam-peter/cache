@@ -3,6 +3,7 @@
 #include "highlight.h"
 #include "markdown.h"
 #include "mathrender.h"
+#include "mermaid.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -1706,7 +1707,7 @@ void BoardModel::decorateDueDates(QTextDocument &doc, const QVariantMap &colors,
     }
 }
 
-// --- Formulas ----------------------------------------------------------------
+// --- Formulas and diagrams ---------------------------------------------------
 
 namespace {
 
@@ -1764,6 +1765,16 @@ Drawing draw(const QString &kind, const QString &source, const QVariantMap &colo
         d.error = formula->error();
         d.paint = [formula, pad](QPainter &p) { formula->paint(&p, pad, pad); };
         return d;
+    }
+    const Mermaid::Style style{font, text, colorIn(colors, "muted", QColor(0x59, 0x63, 0x6e)),
+                               colorIn(colors, "link", QColor(0x09, 0x69, 0xda)),
+                               colorIn(colors, "muted", QColor(0x59, 0x63, 0x6e)),
+                               colorIn(colors, "toneDue", QColor(0xbf, 0x87, 0x00))};
+    auto diagram = std::make_shared<Mermaid::Diagram>(source, style);
+    d.error = diagram->error();
+    if (diagram->ok()) {
+        d.size = diagram->size();
+        d.paint = [diagram](QPainter &p) { diagram->paint(&p); };
     }
     return d;
 }
@@ -1900,7 +1911,7 @@ QString BoardModel::dataUri(const QString &path) const
 namespace {
 
 struct Piece {
-    // Figure: a formula (language "math")
+    // Figure: a formula (language "math") or a Mermaid diagram ("mermaid")
     enum Kind { Text, Video, Code, Embed, File, Figure } kind = Text;
     QString markdown;
     QString target; // video file, or wiki link target
@@ -1928,7 +1939,9 @@ QList<Piece> piecesOf(const QString &markdown, const std::function<QString(const
         if (fence < fences.size() && fences.at(fence).startLine == i) {
             const Markdown::Fence &f = fences.at(fence++);
             flush();
-            Piece code{f.language == QLatin1String("math") ? Piece::Figure : Piece::Code, f.code};
+            Piece code{f.language == QLatin1String("mermaid") || f.language == QLatin1String("math") ? Piece::Figure
+                                                                                                     : Piece::Code,
+                       f.code};
             code.language = f.language;
             code.line = f.startLine;
             pieces.append(code);
@@ -2230,6 +2243,17 @@ QVariantList BoardModel::renderSegments(const QString &markdown, double maxWidth
         }
         case Piece::Figure: {
             const QVariantMap fig = figure(piece.language, piece.markdown, colors, pixelSize);
+            // A diagram that can't be drawn: its code, and why
+            if (piece.language == QLatin1String("mermaid") && fig.value(QStringLiteral("url")).toString().isEmpty()) {
+                segments.append(QVariantMap{
+                    {QStringLiteral("kind"), QStringLiteral("code")},
+                    {QStringLiteral("code"), piece.markdown},
+                    {QStringLiteral("language"), piece.language},
+                    {QStringLiteral("error"), fig.value(QStringLiteral("error"))},
+                    {QStringLiteral("html"), QStringLiteral("<pre style=\"margin:0; white-space:pre-wrap;\">")
+                                                 + piece.markdown.toHtmlEscaped() + QStringLiteral("</pre>")}});
+                break;
+            }
             QVariantMap segment = fig;
             segment.insert(QStringLiteral("kind"), QStringLiteral("figure"));
             segment.insert(QStringLiteral("figure"), piece.language);
@@ -2318,7 +2342,8 @@ QString BoardModel::clipboardHtml(const QString &markdown) const
         [this](const QString &t) { return resolveLocal(t); },
         [](const QString &path) { return mediaType(path) == QLatin1String("video"); },
         [this](const QString &kind, const QString &source) {
-            // A picture, as the pasting app can't draw it
+            // A picture, as the pasting app can't draw it; a diagram that
+            // can't be drawn stays code
             QSizeF size;
             const QImage image = figureImage(kind, source, {}, 14, 2, &size);
             if (image.isNull())

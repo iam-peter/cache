@@ -495,7 +495,8 @@ private:
     QString dataUri(const QString &path) const;
     void decorateLinks(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const;
     void decorateDueDates(QTextDocument &doc, const QVariantMap &colors, int pixelSize) const;
-    // Formulas ($$, ```math): drawn once into Cache's cache folder, as SVG to show at any zoom. Gives url, width, height
+    // Formulas ($$, ```math) and Mermaid diagrams: drawn once into Cache's
+    // cache folder, as SVG to show at any zoom. Gives url, width, height
     // and error (what wasn't understood).
     QVariantMap figure(const QString &kind, const QString &source, const QVariantMap &colors, int pixelSize) const;
     // The same as a picture `scale` times as large, for the clipboard

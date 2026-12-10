@@ -99,6 +99,12 @@ request; the [website](pages/) is published from `pages/` by the
   `aligned`, accents, `\left`/`\right` and `\mathbb` and friends; a
   command it doesn't know shows in red. Amounts (`$5 or $10`) and `\$`
   stay text.
+- **Diagrams**: ```` ```mermaid ```` blocks with a flowchart (`graph` or
+  `flowchart`, any direction, the usual node shapes, labelled and dotted
+  or thick edges, subgraphs) or a sequence diagram (participants and
+  actors, messages, notes, `loop`/`alt`/`opt`/`par` blocks, autonumber)
+  are drawn in the theme's colours, sharp at any zoom, with a button to
+  copy the code. Other kinds of diagram stay code, saying so.
 - **Connectors**: drag from one of a selected item's side handles (or with
   the connector tool) onto another item to connect them, or onto empty
   space for a new connected note. A connector leaves by the side you drag
@@ -448,6 +454,7 @@ ctest --test-dir build --output-on-failure
 | `src/boardops.cpp` | Several items at once, connectors, mindmaps, sections, templates, export |
 | `src/markdown.*` | Tasks and due dates, `[[wiki links]]`, #tags, `$formulas$` and code fences in a note's Markdown |
 | `src/mathrender.*` | Draws TeX formulas (the common subset) with QPainter |
+| `src/mermaid.*` | Lays out and draws Mermaid flowcharts and sequence diagrams |
 | `src/highlight.*` | Syntax highlighting of code blocks |
 | `src/history.*` | Versions of the projects, with git |
 | `src/workspace.*` | Project folders in the workspace |
@@ -467,7 +474,7 @@ ctest --test-dir build --output-on-failure
 | `packaging/` | Debian package, Windows installer, QML imports for the deploy tools |
 | `pages/` | The website, published on GitHub Pages |
 | `.github/workflows/` | CI, nightly builds, releases and the website |
-| `tests/` | Tests of the matching, Markdown and code helpers, board model, links, history, and the drawn formulas |
+| `tests/` | Tests of the matching, Markdown and code helpers, board model, links, history, and the drawn formulas and diagrams |
 | `templates/` | The built-in templates |
 | `src/gridbackground.*` | Scene-graph dot grid |
 | `src/Fonts.*` | Registers the bundled fonts (from igitt) |
@@ -477,7 +484,7 @@ ctest --test-dir build --output-on-failure
 | `qml/CanvasCard.qml` | Any item: frame, move, resize, handles, folding, floating toolbar |
 | `qml/NoteBody.qml` | A rendered note and its editor, with `[[` completion |
 | `qml/*Body.qml` | Shapes, text, sections and pen lines |
-| `qml/CodeBlock.qml`, `FigureBlock.qml`, `EmbedBlock.qml`, `VideoBlock.qml`, `AudioBlock.qml`, `PdfBlock.qml`, `FileBlock.qml` | Code, formulas, link previews, videos, audio, PDFs and attached files in notes |
+| `qml/CodeBlock.qml`, `FigureBlock.qml`, `EmbedBlock.qml`, `VideoBlock.qml`, `AudioBlock.qml`, `PdfBlock.qml`, `FileBlock.qml` | Code, formulas and diagrams, link previews, videos, audio, PDFs and attached files in notes |
 | `qml/LinkBody.qml` | A link card: a web page or an issue |
 | `qml/ExportDialog.qml`, `Redacted.qml` | Exporting pictures; text as grey bars for privacy |
 | `qml/CommandPalette.qml` | Ctrl+P: commands, notes, sections, cards, projects, and the services; `#` narrows |
