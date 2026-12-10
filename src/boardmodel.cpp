@@ -1525,7 +1525,13 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
         }
     }
 
-    const QString html = doc.toHtml();
+    QString html = doc.toHtml();
+    // Links to notes and #tags without an underline: toHtml() leaves out
+    // "not underlined", and read back an <a> is underlined unless told
+    if (!forClipboard) {
+        static const QRegularExpression plainAnchor(QStringLiteral(R"((<a href="(?:note|tag):[^"]*")>)"));
+        html.replace(plainAnchor, QStringLiteral(R"(\1 style="text-decoration:none">)"));
+    }
     // For the clipboard only the body, without Qt's fonts, so the text takes
     // on the look of wherever it is pasted
     return forClipboard ? bodyOf(html) : html;
