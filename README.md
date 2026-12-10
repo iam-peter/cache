@@ -115,8 +115,10 @@ request; the [website](pages/) is published from `pages/` by the
   own shows a **preview** of the linked note, `![[Title]]`, which its
   chevron hides and shows again. `[[Title#Heading]]` links one part of a
   note: its preview shows only that heading and what lies under it
-  (typing `#` after a title in `[[` offers its headings). Notes show how many notes link to them;
-  links between notes of a canvas can be drawn as dotted lines.
+  (typing `#` after a title in `[[` offers its headings). Notes show how
+  many notes link to them; a click on that lists them, each with the
+  lines that link, the link in bold. Links between notes of a canvas can
+  be drawn as dotted lines.
 - **Tags**: `#idea` or `#project/cache` anywhere in a note's text (not in
   code or links) tags it. A tag is a label to click, which searches for
   it; the sidebar's **Tags** tab lists every tag, most used first, and

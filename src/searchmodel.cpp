@@ -538,16 +538,65 @@ QVariantList SearchModel::backlinks(const QString &projectPath, const QString &n
 {
     index();
     QVariantList list;
-    for (int i : m_backlinks.value(QDir(projectPath).absolutePath() + QLatin1Char('\n') + noteId)) {
+    const QString path = QDir(projectPath).absolutePath();
+    for (int i : m_backlinks.value(path + QLatin1Char('\n') + noteId)) {
         const Entry &e = m_entries.at(i);
+        // Where it says so: each line with a link here, the link in bold
+        const QStringList lines = e.note->text.split(QLatin1Char('\n'));
+        QStringList context;
+        int first = -1;
+        int lastLine = -1;
+        for (const Markdown::WikiLink &link : Markdown::wikiLinks(e.note->text)) {
+            if (link.line == lastLine || context.size() >= 3)
+                continue;
+            const int target = resolve(link.target, e.projectPath);
+            if (target < 0 || m_entries.at(target).projectPath != path || m_entries.at(target).id != noteId)
+                continue;
+            lastLine = link.line;
+            if (first < 0)
+                first = link.line;
+            // The link as its text, marked so it can be told apart once
+            // the line is plain text
+            static const QRegularExpression wiki(QStringLiteral(R"(!?\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\])"));
+            QString line = lines.value(link.line);
+            line.replace(wiki, QStringLiteral("\x01\\2\x02\x03\\1\x04"));
+            static const QRegularExpression shown(QStringLiteral("\x01([^\x02]*)\x02\x03([^\x04]*)\x04"));
+            QString marked;
+            qsizetype at = 0;
+            for (auto m = shown.globalMatch(line); m.hasNext();) {
+                const QRegularExpressionMatch match = m.next();
+                marked += line.mid(at, match.capturedStart() - at);
+                marked += QStringLiteral("\x01") + (match.captured(1).trimmed().isEmpty() ? match.captured(2).trimmed()
+                                                                                          : match.captured(1).trimmed())
+                          + QStringLiteral("\x02");
+                at = match.capturedEnd();
+            }
+            marked += line.mid(at);
+            QString html = plainText(marked).toHtmlEscaped();
+            html.replace(QLatin1Char('\x01'), QStringLiteral("<b>")).replace(QLatin1Char('\x02'), QStringLiteral("</b>"));
+            if (html.size() > 400)
+                html = html.left(400) + QStringLiteral("…");
+            if (!html.trimmed().isEmpty())
+                context << html;
+        }
         list.append(QVariantMap{
             {QStringLiteral("projectPath"), e.projectPath},
             {QStringLiteral("projectName"), e.projectName},
             {QStringLiteral("noteId"), e.id},
             {QStringLiteral("title"), e.note->title},
             {QStringLiteral("current"), e.current},
+            {QStringLiteral("context"), context},
+            {QStringLiteral("line"), first},
         });
     }
+    // This project's first, then by title
+    std::stable_sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap(), mb = b.toMap();
+        if (ma.value(QStringLiteral("current")).toBool() != mb.value(QStringLiteral("current")).toBool())
+            return ma.value(QStringLiteral("current")).toBool();
+        return ma.value(QStringLiteral("title")).toString().compare(mb.value(QStringLiteral("title")).toString(),
+                                                                    Qt::CaseInsensitive) < 0;
+    });
     return list;
 }
 

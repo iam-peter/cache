@@ -77,7 +77,9 @@ public:
     // [[links]]: title, projectName, projectPath, current, insert (what
     // goes between the brackets)
     Q_INVOKABLE QVariantList suggestNotes(const QString &prefix, int limit = 8);
-    // Notes that link to this one: projectPath, projectName, noteId, title
+    // Notes that link to this one: projectPath, projectName, noteId, title,
+    // context (the lines with the links, as HTML with each link in bold;
+    // up to three), line (the first of them, 0-based)
     Q_INVOKABLE QVariantList backlinks(const QString &projectPath, const QString &noteId);
     Q_INVOKABLE int backlinkCount(const QString &projectPath, const QString &noteId);
     // Every task of every project, the open one first: the checklist items

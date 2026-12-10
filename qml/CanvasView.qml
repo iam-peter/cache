@@ -1381,8 +1381,11 @@ Item {
     }
     function hideMediaPreview() { mediaPreview.close() }
     function showBacklinks(id, anchor) {
-        backlinkMenu.entries = Search.backlinks(Board.projectPath, id)
-        backlinkMenu.popup(anchor, 0, anchor.height)
+        backlinkList.entries = Search.backlinks(Board.projectPath, id)
+        const p = anchor.mapToItem(view, 0, anchor.height)
+        backlinkList.x = Math.max(8, Math.min(p.x, view.width - backlinkList.width - 8))
+        backlinkList.y = Math.max(8, Math.min(p.y + 4, view.height - backlinkList.height - 8))
+        backlinkList.open()
     }
 
     // --- Pictures of the canvas --------------------------------------------------
@@ -2269,15 +2272,78 @@ Item {
         }
     }
 
-    Menu {
-        id: backlinkMenu
+    // The notes linking to one, each with the lines that link to it
+    Popup {
+        id: backlinkList
         property var entries: []
-        Repeater {
-            model: backlinkMenu.entries
-            delegate: MenuItem {
-                required property var modelData
-                text: modelData.current ? modelData.title : modelData.projectName + " / " + modelData.title
-                onTriggered: view.openNote(modelData.projectPath, modelData.noteId)
+        width: 380
+        height: Math.min(backlinkColumn.implicitHeight + 2 * padding, view.height - 16)
+        padding: Styles.Primitives.spacing.sp075
+        closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
+
+        Flickable {
+            anchors.fill: parent
+            contentHeight: backlinkColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollIndicator.vertical: ScrollIndicator { }
+
+            Column {
+                id: backlinkColumn
+                width: parent.width
+                Label {
+                    width: parent.width
+                    leftPadding: Styles.Primitives.spacing.sp100
+                    bottomPadding: Styles.Primitives.spacing.sp050
+                    text: backlinkList.entries.length === 1 ? qsTr("1 note links here")
+                                                            : qsTr("%1 notes link here").arg(backlinkList.entries.length)
+                    font.pixelSize: Styles.Primitives.fontSize.small
+                    font.weight: Styles.Primitives.fontWeight.semiBold
+                    color: Theme.textMuted
+                }
+                Repeater {
+                    model: backlinkList.entries
+                    delegate: ItemDelegate {
+                        id: backlinkEntry
+                        required property var modelData
+                        width: backlinkColumn.width
+                        onClicked: {
+                            backlinkList.close()
+                            view.openNote(modelData.projectPath, modelData.noteId)
+                        }
+                        contentItem: Column {
+                            spacing: 2
+                            Label {
+                                width: parent.width
+                                text: backlinkEntry.modelData.title
+                                font.weight: Styles.Primitives.fontWeight.semiBold
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                width: parent.width
+                                visible: !backlinkEntry.modelData.current
+                                text: qsTr("in %1").arg(backlinkEntry.modelData.projectName)
+                                font.pixelSize: Styles.Primitives.fontSize.small
+                                color: Theme.textMuted
+                                elide: Text.ElideRight
+                            }
+                            Repeater {
+                                model: backlinkEntry.modelData.context
+                                delegate: Label {
+                                    required property string modelData
+                                    width: backlinkEntry.availableWidth
+                                    text: modelData
+                                    textFormat: Text.StyledText
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                    font.pixelSize: Styles.Primitives.fontSize.small
+                                    color: Theme.text
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
