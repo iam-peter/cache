@@ -94,8 +94,13 @@ void SearchModel::setQuery(const QString &query)
     if (terms != m_terms) {
         m_terms = terms;
         m_folded.clear();
-        for (const QString &term : terms)
-            m_folded << Fuzzy::fold(term);
+        m_tagTerms.clear();
+        for (const QString &term : terms) {
+            if (Markdown::isTag(term))
+                m_tagTerms << term.mid(1);
+            else
+                m_folded << Fuzzy::fold(term);
+        }
         // Someone searching: notes changed on disk in the meantime count
         if (QDateTime::currentMSecsSinceEpoch() - m_diskScannedAt > 3000)
             m_diskDirty = true;
@@ -196,10 +201,21 @@ QString SearchModel::snippet(const QString &plain, const QStringList &words)
     return html;
 }
 
-bool SearchModel::match(const QString &title, const Fuzzy::Index &index, int *score, QStringList *words) const
+bool SearchModel::match(const QString &title, const Fuzzy::Index &index, const QStringList &tags, int *score,
+                        QStringList *words) const
 {
-    const Fuzzy::Index titleIndex = Fuzzy::index(title);
     int total = 0;
+    // #tags have to be there, as they are
+    for (const QString &tag : m_tagTerms) {
+        if (!Markdown::hasTag(tags, tag))
+            return false;
+        total += 100;
+        for (const QString &t : tags) {
+            if (Markdown::hasTag({t}, tag))
+                words->append(QLatin1Char('#') + t);
+        }
+    }
+    const Fuzzy::Index titleIndex = Fuzzy::index(title);
     for (const QString &term : m_folded) {
         const Fuzzy::Match found = Fuzzy::match(term, index, words);
         if (found == Fuzzy::Match::None)
@@ -249,6 +265,7 @@ void SearchModel::CachedNote::setText(const QString &t)
     title = BoardModel::titleForText(t);
     tasks = Markdown::tasks(t);
     linkTargets.clear();
+    tags = t.contains(QLatin1Char('#')) ? Markdown::tags(t) : QStringList();
     if (t.contains(QLatin1String("[[")))
         for (const Markdown::WikiLink &link : Markdown::wikiLinks(t))
             linkTargets << link.target;
@@ -598,6 +615,67 @@ QVariantList SearchModel::tasks()
     return list;
 }
 
+QVariantList SearchModel::tags()
+{
+    currentIndex();
+    if (m_tagsGeneration == m_generation)
+        return m_tags;
+    QHash<QString, int> counts; // lower case -> notes
+    QHash<QString, QString> shown;
+    for (const Entry &e : std::as_const(m_entries)) {
+        for (const QString &tag : e.note->tags) {
+            const QString key = tag.toLower();
+            ++counts[key];
+            if (!shown.contains(key))
+                shown.insert(key, tag);
+        }
+    }
+    QStringList keys = counts.keys();
+    std::sort(keys.begin(), keys.end(), [&](const QString &a, const QString &b) {
+        if (counts.value(a) != counts.value(b))
+            return counts.value(a) > counts.value(b);
+        return a < b;
+    });
+    QVariantList list;
+    for (const QString &key : std::as_const(keys))
+        list.append(QVariantMap{{QStringLiteral("tag"), shown.value(key)}, {QStringLiteral("count"), counts.value(key)}});
+    m_tags = list;
+    m_tagsGeneration = m_generation;
+    return list;
+}
+
+QVariantList SearchModel::notesTagged(const QStringList &tags, const QString &text, int limit)
+{
+    index();
+    QVariantList list;
+    QList<const Entry *> found;
+    for (const Entry &e : std::as_const(m_entries)) {
+        bool all = true;
+        for (const QString &tag : tags)
+            all = all && Markdown::hasTag(e.note->tags, tag.startsWith(QLatin1Char('#')) ? tag.mid(1) : tag);
+        if (all && (text.isEmpty() || e.note->title.contains(text, Qt::CaseInsensitive)))
+            found << &e;
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Entry *a, const Entry *b) {
+        if (a->current != b->current)
+            return a->current;
+        return a->note->title.compare(b->note->title, Qt::CaseInsensitive) < 0;
+    });
+    for (const Entry *e : std::as_const(found)) {
+        if (list.size() >= limit)
+            break;
+        list.append(QVariantMap{
+            {QStringLiteral("title"), e->note->title},
+            {QStringLiteral("projectName"), e->projectName},
+            {QStringLiteral("projectPath"), e->projectPath},
+            {QStringLiteral("noteId"), e->id},
+            {QStringLiteral("current"), e->current},
+            {QStringLiteral("insert"), e->current ? e->note->title : e->projectName + QLatin1Char('/') + e->note->title},
+        });
+    }
+    return list;
+}
+
 void SearchModel::toggleTask(const QString &projectPath, const QString &noteId, int task)
 {
     connectSources();
@@ -666,7 +744,7 @@ void SearchModel::run()
             const CachedNote &note = *e.note;
             int score = 0;
             QStringList words;
-            if (!match(note.title, note.fuzzy(), &score, &words))
+            if (!match(note.title, note.fuzzy(), note.tags, &score, &words))
                 continue;
             words.removeDuplicates();
             for (const QString &word : std::as_const(words)) {

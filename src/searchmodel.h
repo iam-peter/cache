@@ -87,6 +87,12 @@ public:
     // projectName, projectPath, noteId, noteTitle, task (its number in the
     // note, -1 for the note itself), text, done, current.
     Q_INVOKABLE QVariantList tasks();
+    // Every #tag of every project, most used first: tag (as first
+    // written), count (of notes)
+    Q_INVOKABLE QVariantList tags();
+    // Notes with every one of `tags` (or tags under them) whose title has
+    // `text`: title, projectName, projectPath, noteId, current, insert
+    Q_INVOKABLE QVariantList notesTagged(const QStringList &tags, const QString &text = {}, int limit = 30);
     // Ticks or unticks a checklist item (task >= 0) or a note that is a
     // task (task -1), in the open project or on disk
     Q_INVOKABLE void toggleTask(const QString &projectPath, const QString &noteId, int task);
@@ -119,6 +125,7 @@ private:
         QString title;
         QList<Markdown::Task> tasks;
         QStringList linkTargets; // its [[links]]
+        QStringList tags;        // its #tags, without the #
         // Built when a search first needs it, not at every keystroke's save
         mutable Fuzzy::Index index;
         mutable bool indexed = false;
@@ -159,11 +166,13 @@ private:
     int resolveTitle(const QString &target, const QString &fromProject);
     // Whether the note has every term; its score ranks the results and
     // `words` gets what to highlight
-    bool match(const QString &title, const Fuzzy::Index &index, int *score, QStringList *words) const;
+    bool match(const QString &title, const Fuzzy::Index &index, const QStringList &tags, int *score,
+               QStringList *words) const;
 
     QString m_query;
     QStringList m_terms;
-    QStringList m_folded; // the terms, folded
+    QStringList m_folded; // the terms, folded; not the #tags
+    QStringList m_tagTerms; // the #tags of the query, without the #
     QStringList m_highlight;
     QList<Result> m_results;
     QHash<QString, CachedNote> m_cache; // .md path -> contents
@@ -188,6 +197,8 @@ private:
     int m_generation = 0; // counts rebuilds of the index
     QVariantList m_tasks;
     int m_tasksGeneration = -1;
+    QVariantList m_tags;
+    int m_tagsGeneration = -1;
     int m_revision = 0;
     BoardModel *m_board = nullptr;
     Workspace *m_workspace = nullptr;

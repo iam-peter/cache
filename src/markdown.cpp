@@ -12,6 +12,39 @@ namespace {
 const QRegularExpression kTask(QStringLiteral(R"(^(\s*)(?:[-*+]|\d+[.)])\s+\[( |x|X)\]\s+(.*)$)"));
 const QRegularExpression kWiki(QStringLiteral(R"((!?)\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\])"));
 const QRegularExpression kFenceOpen(QStringLiteral(R"(^\s{0,3}(```+|~~~+)\s*([^`\s]*)?.*$)"));
+const QRegularExpression kTag(QStringLiteral(R"((?<![\w#&/\\])#([\p{L}_][\p{L}\p{N}_/-]*))"),
+                              QRegularExpression::UseUnicodePropertiesOption);
+// What #words in it are no tags: code, links, [[links]], HTML, addresses
+const QRegularExpression kNoTags(QStringLiteral(R"(`[^`]*`?|!?\[[^\]]*\]\([^)]*\)|\[\[[^\]]*\]\]|<[^>]*>|\b[a-z][a-z0-9+.-]*://\S+)"),
+                                 QRegularExpression::CaseInsensitiveOption);
+
+struct TagAt {
+    qsizetype start = 0;  // of the #
+    qsizetype length = 0; // with the #
+    QString tag;          // without it
+};
+
+// The #tags of one line of prose
+QList<TagAt> tagsOfLine(const QString &line)
+{
+    QList<TagAt> found;
+    if (!line.contains(QLatin1Char('#')))
+        return found;
+    QString masked = line;
+    for (auto it = kNoTags.globalMatch(line); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        masked.replace(m.capturedStart(), m.capturedLength(), QString(m.capturedLength(), QLatin1Char(' ')));
+    }
+    for (auto it = kTag.globalMatch(masked); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        QString tag = m.captured(1);
+        while (tag.endsWith(QLatin1Char('/')) || tag.endsWith(QLatin1Char('-')))
+            tag.chop(1);
+        if (!tag.isEmpty())
+            found.append({m.capturedStart(), tag.size() + 1, tag});
+    }
+    return found;
+}
 
 // Runs f(lineIndex, line) for each line outside fenced code
 template<typename F>
@@ -204,6 +237,53 @@ QString unlinkify(const QString &markdown)
         const QString shown = m.captured(3).trimmed();
         return shown.isEmpty() ? m.captured(2).trimmed() : shown;
     });
+}
+
+QStringList tags(const QString &markdown)
+{
+    QStringList result;
+    forProseLines(markdown.split(QLatin1Char('\n')), [&](int, const QString &line) {
+        for (const TagAt &t : tagsOfLine(line)) {
+            if (!result.contains(t.tag, Qt::CaseInsensitive))
+                result << t.tag;
+        }
+    });
+    return result;
+}
+
+bool hasTag(const QStringList &tags, const QString &tag)
+{
+    for (const QString &t : tags) {
+        if (t.compare(tag, Qt::CaseInsensitive) == 0
+            || (t.size() > tag.size() && t.at(tag.size()) == QLatin1Char('/')
+                && t.startsWith(tag, Qt::CaseInsensitive)))
+            return true;
+    }
+    return false;
+}
+
+bool isTag(const QString &word)
+{
+    const QList<TagAt> found = tagsOfLine(word);
+    return found.size() == 1 && found.first().start == 0 && found.first().length == word.size();
+}
+
+QString linkTags(const QString &markdown)
+{
+    QStringList lines = markdown.split(QLatin1Char('\n'));
+    forProseLines(lines, [&](int i, const QString &line) {
+        const QList<TagAt> found = tagsOfLine(line);
+        if (found.isEmpty())
+            return;
+        QString out = line;
+        for (auto t = found.crbegin(); t != found.crend(); ++t) {
+            out.replace(t->start, t->length,
+                        QStringLiteral("[#%1](tag:%2)")
+                            .arg(t->tag, QString::fromUtf8(QUrl::toPercentEncoding(t->tag, "/"))));
+        }
+        lines[i] = out;
+    });
+    return lines.join(QLatin1Char('\n'));
 }
 
 QList<Fence> fences(const QString &markdown)

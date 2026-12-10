@@ -69,6 +69,8 @@ Item {
     signal insertCodeRequested(string id)
     // A button of the editing toolbar: bold, h1, bullet, table, ...
     signal formatRequested(string id, string action)
+    // A #tag clicked in a note: the sidebar looks for it
+    signal searchRequested(string text)
 
     clip: true
     focus: true

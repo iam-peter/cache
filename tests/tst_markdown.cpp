@@ -43,6 +43,28 @@ private slots:
             "int *p = **q;\n"
             "{code}"));
     }
+    void tags()
+    {
+        const QString md = QStringLiteral(
+            "# Plan #Draft\n"
+            "Ideas #idea and #project/cache, again #IDEA.\n"
+            "Not: page#part, ##twice, #1, `#code`, [#text](http://x.org/#frag), https://x.org/#a, [[Note#Heading]]\n"
+            "```\n#infence\n```\n"
+            "(#paren) and trailing #slash/\n");
+        QCOMPARE(Markdown::tags(md), (QStringList{QStringLiteral("Draft"), QStringLiteral("idea"),
+                                                  QStringLiteral("project/cache"), QStringLiteral("paren"),
+                                                  QStringLiteral("slash")}));
+        const QStringList t = Markdown::tags(md);
+        QVERIFY(Markdown::hasTag(t, QStringLiteral("draft")));
+        QVERIFY(Markdown::hasTag(t, QStringLiteral("project")));
+        QVERIFY(!Markdown::hasTag(t, QStringLiteral("proj")));
+        QVERIFY(Markdown::isTag(QStringLiteral("#release")));
+        QVERIFY(!Markdown::isTag(QStringLiteral("#12")));
+        QVERIFY(!Markdown::isTag(QStringLiteral("release")));
+        QCOMPARE(Markdown::linkTags(QStringLiteral("a #b/c and `#d`")),
+                 QStringLiteral("a [#b/c](tag:b/c) and `#d`"));
+    }
+
     void tasks()
     {
         const QString md = QStringLiteral("# List\n- [ ] one\n  - [x] two\n1. [ ] three\n```\n- [ ] in code\n```\n* [X] four");

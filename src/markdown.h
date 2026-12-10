@@ -46,6 +46,19 @@ QString linkify(const QString &markdown);
 // [[links]] as just their text, for the clipboard
 QString unlinkify(const QString &markdown);
 
+// #tags: a # and a letter (or _), then letters, digits, _, - and /, the
+// last for tags under others (#project/cache). Not in code, links or web
+// addresses, nor after a letter (page#part) or another # (## heading).
+// Each once, as first written.
+QStringList tags(const QString &markdown);
+// Whether `tags` has `tag` (any case), or one under it: #project/cache is
+// also a #project
+bool hasTag(const QStringList &tags, const QString &tag);
+// Whether `word` is a #tag as a whole ("#release"; not "#1" or "#")
+bool isTag(const QString &word);
+// The #tags as links to tag:<tag>, for rendering
+QString linkTags(const QString &markdown);
+
 // ```language ... ``` blocks
 struct Fence {
     int startLine = 0; // the opening ``` line

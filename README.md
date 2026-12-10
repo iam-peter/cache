@@ -110,6 +110,11 @@ request; the [website](pages/) is published from `pages/` by the
   note: its preview shows only that heading and what lies under it
   (typing `#` after a title in `[[` offers its headings). Notes show how many notes link to them;
   links between notes of a canvas can be drawn as dotted lines.
+- **Tags**: `#idea` or `#project/cache` anywhere in a note's text (not in
+  code or links) tags it. A tag is a label to click, which searches for
+  it; the sidebar's **Tags** tab lists every tag, most used first, and
+  typing `#` and a tag in the search or the command palette finds the
+  notes that have it. `#project` also finds `#project/cache`.
 - **Referring to media**: type `@` while writing for a list of the
   images, videos and files of the note, then of the others, each with a
   picture; typing the start of a name (three letters or more) offers it
@@ -275,7 +280,8 @@ request; the [website](pages/) is published from `pages/` by the
   grouped by project with the open one first, each with a snippet and
   the matches in bold. `↑`/`↓` and `Enter`, or a click, open the note,
   switching project if needed. Matches are highlighted inside the notes,
-  and results update as you edit.
+  and results update as you edit. `#tag` among the words keeps to the
+  notes with that tag.
 - **Typo-tolerant**: words also match with a typo or two, a swapped
   pair of letters counting as one (`deplyo stagign` finds "deploy" and
   "staging"), and while still half-typed (`rolbac` finds "rollback").
@@ -423,7 +429,7 @@ ctest --test-dir build --output-on-failure
 | `src/boardmodel.*` | Items and connectors: load/save, undo, media, rendering, rich copy |
 | `src/importer.cpp` | What is dropped or pasted, as Markdown: rich text, files, links, cells |
 | `src/boardops.cpp` | Several items at once, connectors, mindmaps, sections, templates, export |
-| `src/markdown.*` | Tasks, `[[wiki links]]` and code fences in a note's Markdown |
+| `src/markdown.*` | Tasks, `[[wiki links]]`, #tags and code fences in a note's Markdown |
 | `src/highlight.*` | Syntax highlighting of code blocks |
 | `src/history.*` | Versions of the projects, with git |
 | `src/workspace.*` | Project folders in the workspace |

@@ -86,12 +86,19 @@ Popup {
         const tokens = text.split(/\s+/).filter(t => t.length > 0)
         const known = scopes.map(s => s.key)
         const typing = text.length > 0 && !/\s$/.test(text) && tokens.length > 0 && tokens[tokens.length - 1].startsWith("#")
-        let chosen = [], rest = [], partial = null
+        // The notes' #tags, lower case: a #word that is one narrows to
+        // the notes it is on
+        const tagged = Search.revision >= 0 ? Search.tags().map(t => t.tag.toLowerCase()) : []
+        let chosen = [], rest = [], partial = null, tags = []
         tokens.forEach((t, i) => {
             const key = t.startsWith("#") ? t.slice(1).toLowerCase() : null
             if (key !== null && known.indexOf(key) >= 0) {
                 if (chosen.indexOf(key) < 0)
                     chosen.push(key)
+            } else if (key !== null && !(typing && i === tokens.length - 1)
+                       && tagged.some(g => g === key || g.startsWith(key + "/"))) {
+                if (tags.indexOf(key) < 0)
+                    tags.push(key)
             } else if (key !== null && typing && i === tokens.length - 1) {
                 partial = key
             } else {
@@ -101,16 +108,20 @@ Popup {
         // A #word being typed that is a scope already: offered still
         if (typing && partial === null)
             partial = tokens[tokens.length - 1].slice(1).toLowerCase()
-        return { scopes: chosen, partial: partial, text: rest.join(" ") }
+        return { scopes: chosen, partial: partial, text: rest.join(" "), tags: tags }
     }
     readonly property var parsed: parse(query)
     // The services to ask: the one a query like "jira:mine" is for, those
     // named, or all of them
     readonly property string owner: Links.ownerOf(parsed.text)
-    readonly property var asked: owner !== "" ? [owner]
+    readonly property var asked: parsed.tags.length > 0 ? []
+                                 : owner !== "" ? [owner]
                                  : parsed.scopes.length === 0 ? services
                                  : services.filter(s => parsed.scopes.indexOf(s) >= 0)
     function wants(key) {
+        // A #tag: notes only
+        if (parsed.tags.length > 0)
+            return key === "notes"
         return parsed.scopes.length === 0 || parsed.scopes.indexOf(key) >= 0
     }
     // The #word being typed, completed to `key`
@@ -143,6 +154,15 @@ Popup {
                         && (!s.provider || hasAccount(s.provider)))
                     list.push({ section: qsTr("Narrow to"), title: "#" + s.key, detail: s.hint, scope: s.key })
             }
+            // The notes' #tags it can become
+            let shown = 0
+            for (const t of Search.tags()) {
+                if (shown < 8 && t.tag.toLowerCase().startsWith(p.partial) && p.tags.indexOf(t.tag.toLowerCase()) < 0) {
+                    list.push({ section: qsTr("Tags"), title: "#" + t.tag,
+                                detail: t.count === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(t.count), scope: t.tag })
+                    ++shown
+                }
+            }
         }
         if (wants("commands")) {
             for (const c of commands) {
@@ -150,7 +170,11 @@ Popup {
                     list.push({ section: qsTr("Commands"), title: c.name, keys: c.keys || "", run: c.run, query: c.query })
             }
         }
-        if (ws.length > 0 || listAll) {
+        if (p.tags.length > 0) {
+            for (const n of Search.notesTagged(p.tags, p.text, 50))
+                list.push({ section: qsTr("Notes"), title: n.title, detail: n.current ? "" : n.projectName,
+                            note: n.insert })
+        } else if (ws.length > 0 || listAll) {
             if (wants("notes")) {
                 for (const n of Search.suggestNotes(p.text, listAll ? 30 : 6))
                     list.push({ section: qsTr("Notes"), title: n.title, detail: n.current ? "" : n.projectName,
@@ -277,7 +301,7 @@ Popup {
         TextField {
             id: field
             Layout.fillWidth: true
-            placeholderText: qsTr("A command, note, section, card or project, or what to find in your services; # narrows: #figma, #notes…")
+            placeholderText: qsTr("A command, note, section, card or project, or what to find in your services; # narrows: #figma, #notes, a #tag…")
             onTextChanged: {
                 palette.query = text
                 palette.remote = ({})

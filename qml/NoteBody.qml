@@ -261,6 +261,11 @@ Item {
             card.canvas.openWikiLink(decodeURIComponent(link.substring(5)), card.itemId)
             return
         }
+        // A #tag: the notes it is on
+        if (link.startsWith("tag:")) {
+            card.canvas.searchRequested("#" + decodeURIComponent(link.substring(4)))
+            return
+        }
         if (link.startsWith("media:"))
             link = decodeURIComponent(link.substring(6))
         const url = /^[a-z][a-z0-9+.-]+:/i.test(link) ? link : Board.projectUrl + "/" + link

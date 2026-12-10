@@ -1354,7 +1354,7 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
     const QColor highlightColor = colors.value(QStringLiteral("highlight")).value<QColor>();
 
     // A video can't show inside text: there it is a link that plays it
-    QString source = forClipboard ? Markdown::unlinkify(markdown) : Markdown::linkify(markdown);
+    QString source = forClipboard ? Markdown::unlinkify(markdown) : Markdown::linkTags(Markdown::linkify(markdown));
     // Qt's Markdown reader drops images without alt text: their file name
     // (not in inline code, which shows what was written)
     static const QRegularExpression unnamed(QStringLiteral(R"((`[^`]*`)|!\[\]\(([^)\s]*?)([^/)\s]+)\))"));
@@ -1446,6 +1446,15 @@ QString BoardModel::renderHtml(const QString &markdown, double maxWidth, int pix
                     format.clearForeground(); // the pasting app's link colour
                 if (format.anchorHref().startsWith(QLatin1String("note:")))
                     format.setFontUnderline(false);
+                // A #tag: a label to click, which finds the notes it is on
+                if (format.anchorHref().startsWith(QLatin1String("tag:"))) {
+                    format.setFontUnderline(false);
+                    if (linkColor.isValid()) {
+                        QColor tint = linkColor;
+                        tint.setAlphaF(0.12f);
+                        format.setBackground(tint);
+                    }
+                }
                 if (forClipboard) {
                     const QString local = resolveLocal(format.anchorHref());
                     if (!local.isEmpty())

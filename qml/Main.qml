@@ -302,6 +302,10 @@ ApplicationWindow {
         CanvasView {
             id: canvasView
             SplitView.fillWidth: true
+            onSearchRequested: (text) => {
+                sidebar.visible = true
+                sidebar.searchFor(text)
+            }
         }
     }
 

@@ -21,6 +21,12 @@ Pane {
         nameDialog.open()
     }
     function changeWorkspace() { folderDialog.open() }
+    // Puts `text` into the search box: a #tag clicked in a note, say
+    function searchFor(text) {
+        search.text = text
+        search.forceActiveFocus()
+        search.cursorPosition = search.text.length
+    }
     function openResult(row) {
         if (row < 0 || row >= resultList.count)
             return
@@ -153,6 +159,10 @@ Pane {
             TabButton {
                 readonly property int open: Search.revision >= 0 ? Search.tasks().filter(t => !t.done).length : 0
                 text: open > 0 ? qsTr("Tasks (%1)").arg(open) : qsTr("Tasks")
+            }
+            TabButton {
+                readonly property int count: Search.revision >= 0 ? Search.tags().length : 0
+                text: count > 0 ? qsTr("Tags (%1)").arg(count) : qsTr("Tags")
             }
         }
 
@@ -433,6 +443,50 @@ Pane {
                 wrapMode: Text.Wrap
                 visible: taskList.count === 0
                 text: qsTr("No tasks. Write “- [ ] something” in a note, or make a whole note a task with its toolbar.")
+                color: Theme.textMuted
+            }
+        }
+
+        // Every #tag of every project, most used first: a click finds the
+        // notes it is on
+        ListView {
+            id: tagList
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.topMargin: Styles.Primitives.spacing.sp050
+            visible: !Search.active && tabs.currentIndex === 2
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollIndicator.vertical: ScrollIndicator { }
+            model: visible && Search.revision >= 0 ? Search.tags() : []
+            delegate: ItemDelegate {
+                required property var modelData
+                width: ListView.view.width
+                leftPadding: Styles.Primitives.spacing.sp150
+                onClicked: sidebar.searchFor("#" + modelData.tag)
+                contentItem: RowLayout {
+                    spacing: Styles.Primitives.spacing.sp075
+                    Label {
+                        Layout.fillWidth: true
+                        text: "#" + modelData.tag
+                        elide: Text.ElideRight
+                        color: Theme.link
+                    }
+                    Label {
+                        text: modelData.count
+                        font.pixelSize: Styles.Primitives.fontSize.small
+                        color: Theme.textMuted
+                    }
+                }
+            }
+
+            Label {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                visible: tagList.count === 0
+                text: qsTr("No tags yet. Write “#idea” or “#project/cache” in a note to tag it.")
                 color: Theme.textMuted
             }
         }
